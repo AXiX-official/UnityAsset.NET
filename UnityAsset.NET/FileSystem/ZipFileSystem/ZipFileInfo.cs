@@ -7,8 +7,8 @@ internal sealed class ZipFileInfo : IVirtualFileInfo, IDisposable
 {
     private readonly Lazy<ZipEntryStorage> _storage;
 
-    public ZipFileInfo(string archivePath, string entryPath, long length, FileType fileType,
-        Func<ZipFileInfo, ZipEntryStorage> materialise, string? unrecognisedReason = null)
+    public ZipFileInfo(string archivePath, string entryPath, long length,
+        Func<ZipFileInfo, ZipEntryStorage> materialise)
     {
         ArchivePath = archivePath;
         EntryPath = entryPath;
@@ -16,10 +16,9 @@ internal sealed class ZipFileInfo : IVirtualFileInfo, IDisposable
         Path = archivePath + ZipFileSystem.ArchiveSeparator + entryPath;
         Name = entryPath;
         Length = length;
-        FileType = fileType;
-        UnrecognisedReason = unrecognisedReason;
-
         _storage = new Lazy<ZipEntryStorage>(() => materialise(this), LazyThreadSafetyMode.ExecutionAndPublication);
+        
+        FileType = FileTypeHelper.GetFileType(this);
     }
 
     /// <summary>Where the entry comes from: the archive has to be reopened when the bytes are finally wanted.</summary>
@@ -58,11 +57,6 @@ internal sealed class ZipFileInfo : IVirtualFileInfo, IDisposable
     }
 }
 
-/// <summary>
-/// The payload of one entry: a buffer, or a file with the read handle every cursor shares. Which one it is was decided by
-/// the entry's declared length before anything was read, and both answer the same random-access cursor because the
-/// readers seek.
-/// </summary>
 internal sealed class ZipEntryStorage : IDisposable
 {
     private readonly byte[]? _data;
@@ -76,10 +70,8 @@ internal sealed class ZipEntryStorage : IDisposable
         SpillPath = spillPath;
     }
 
-    /// <summary>Small enough to keep: the entry was inflated into a buffer.</summary>
     public static ZipEntryStorage InMemory(byte[] data) => new(data, null, data.LongLength, null);
 
-    /// <summary>Too large for a buffer: the entry was inflated into <paramref name="spillPath"/>.</summary>
     public static ZipEntryStorage OnDisk(SafeFileHandle handle, long length, string spillPath)
         => new(null, handle, length, spillPath);
 

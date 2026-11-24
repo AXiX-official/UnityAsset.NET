@@ -233,15 +233,6 @@ public class AssetManager : IUnitySession, IDisposable
                             VirtualFileToFileMap[file] = resourceFile;
                             break;
                         }
-                        default:
-                            // An input the sniffer could not place. Dropping it silently used to be the only option, which
-                            // made "this file was not read" indistinguishable from "this file held nothing".
-                            _diagnostics.Report(LoadProblem.UnknownFile,
-                                file.UnrecognisedReason is { } reason
-                                    ? $"the input was not recognised: {reason}"
-                                    : "the input was not recognised as a serialized file or a bundle",
-                                new LoadLocation(file.Path));
-                            break;
                     }
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException &&

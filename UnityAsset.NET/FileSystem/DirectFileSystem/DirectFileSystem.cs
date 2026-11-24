@@ -1,13 +1,17 @@
+using UnityAsset.NET.Extensions;
+
 namespace UnityAsset.NET.FileSystem.DirectFileSystem;
 
 public class DirectFileSystem : IFileSystem, IDisposable
 {
     public IFileSystem.ErrorHandler? OnError { get; set; }
+    public IReadOnlyList<IVirtualFileTransform> Transforms { get; }
     public List<IVirtualFileInfo> LoadedFiles { get; private set; } = new ();
 
-    public DirectFileSystem(IFileSystem.ErrorHandler? onError = null)
+    public DirectFileSystem(IFileSystem.ErrorHandler? onError = null, IReadOnlyList<IVirtualFileTransform>? transforms = null)
     {
         OnError = onError;
+        Transforms = transforms ?? [];
     }
     
     public Task<List<IVirtualFileInfo>> LoadAsync(List<string> paths, IProgress<LoadProgress>? progress = null)
@@ -19,9 +23,8 @@ public class DirectFileSystem : IFileSystem, IDisposable
 
             var files = new List<IVirtualFileInfo>();
             var totalFiles = paths.Count;
-            for (int i = 0; i < totalFiles; i++)
+            foreach (var (path, i) in paths.WithIndex())
             {
-                var path = paths[i];
                 try
                 {
                     var file = new DirectFileInfo(path);

@@ -1,6 +1,8 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using UnityAsset.NET.Files;
 using UnityAsset.NET.IO;
+using UnityAsset.NET.IO.Reader;
 
 namespace UnityAsset.NET.BundleFiles
 {
@@ -39,6 +41,24 @@ namespace UnityAsset.NET.BundleFiles
             reader.ReadUInt32(),
             (ArchiveFlags)reader.ReadUInt32()
         );
+
+        public static bool TryParse(IReader reader, [NotNullWhen(true)] out Header? header)
+        {
+            header = null;
+            if (reader.Length < 34)
+                return false;
+            
+            try
+            {
+                header = Parse(reader);
+            }
+            catch (Exception e)
+            {
+                return false;
+            }
+        
+            return true;
+        }
 
         public void Serialize(IWriter writer)
         {
