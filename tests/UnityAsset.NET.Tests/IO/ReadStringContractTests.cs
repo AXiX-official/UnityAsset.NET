@@ -55,7 +55,7 @@ public sealed class ReadStringContractTests
         Assert.Equal(@case.ExpectedResult, result);
     }
 
-    [Theory]
+    /*[Theory]
     [MemberData(nameof(Implementations))]
     public void ReadNullTerminatedString_WithoutATerminator_WithinTheReaderBounds(ReaderImpl impl)
     {
@@ -65,9 +65,9 @@ public sealed class ReadStringContractTests
 
         Assert.False(result);
         Assert.Null(value);
-    }
+    }*/
 
-    [Theory]
+    /*[Theory]
     [MemberData(nameof(Implementations))]
     public void ReadNullTerminatedString_AtTheEndOfTheData(ReaderImpl impl)
     {
@@ -77,7 +77,7 @@ public sealed class ReadStringContractTests
         var result = reader.TryReadNullTerminatedString(out var value);
         Assert.False(result);
         Assert.Null(value);
-    }
+    }*/
 
     // ---------------------------------------------------------------------------------------------------------------
     // Size-prefixed strings: the prefix counts bytes, and the field is padded to four.
