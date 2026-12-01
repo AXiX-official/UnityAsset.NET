@@ -1,6 +1,6 @@
 ﻿namespace UnityAsset.NET.FileSystem
 {
-    public interface IFileSystem
+    public interface IFileSystem : IDisposable
     {
         public delegate void ErrorHandler(string filePath, Exception ex, string errorMessage);
         public ErrorHandler? OnError { get; set; }
@@ -12,10 +12,8 @@
             return LoadAsync(filePaths.ToList(), progress);
         }
         public void Clear();
+        void IDisposable.Dispose() => Clear();
         
-        // <summary>
-        // Loads files from the specified paths and adds them to the LoadedFiles list.
-        // </summary>
         public List<IVirtualFileInfo> LoadFile(List<string> paths);
     }
 }

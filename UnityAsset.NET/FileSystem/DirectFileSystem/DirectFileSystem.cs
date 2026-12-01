@@ -2,75 +2,115 @@ using UnityAsset.NET.Extensions;
 
 namespace UnityAsset.NET.FileSystem.DirectFileSystem;
 
-public class DirectFileSystem : IFileSystem, IDisposable
+public class DirectFileSystem : IFileSystem
 {
+    private readonly SemaphoreSlim _operations = new(1, 1);
+    private readonly List<DirectFileInfo> _ownedFiles = new();
+    private bool _disposed;
+
     public IFileSystem.ErrorHandler? OnError { get; set; }
     public IReadOnlyList<IVirtualFileTransform> Transforms { get; }
-    public List<IVirtualFileInfo> LoadedFiles { get; private set; } = new ();
+    public List<IVirtualFileInfo> LoadedFiles => _ownedFiles.Cast<IVirtualFileInfo>().ToList();
 
     public DirectFileSystem(IFileSystem.ErrorHandler? onError = null, IReadOnlyList<IVirtualFileTransform>? transforms = null)
     {
         OnError = onError;
         Transforms = transforms ?? [];
     }
-    
-    public Task<List<IVirtualFileInfo>> LoadAsync(List<string> paths, IProgress<LoadProgress>? progress = null)
+
+    public async Task<List<IVirtualFileInfo>> LoadAsync(List<string> paths, IProgress<LoadProgress>? progress = null)
     {
-        return Task.Run(() =>
+        await _operations.WaitAsync();
+        try
         {
-            // A load replaces the previous one, so what the last one opened is released here rather than at exit.
+            ThrowIfDisposed();
             ReleaseFiles();
-
-            var files = new List<IVirtualFileInfo>();
-            var totalFiles = paths.Count;
-            foreach (var (path, i) in paths.WithIndex())
+            try
             {
-                try
+                var files = await Task.Run(() => AddFiles(paths, progress));
+                foreach (var transform in Transforms)
                 {
-                    var file = new DirectFileInfo(path);
-                    progress?.Report(new LoadProgress($"DirectFileSystem: Loading {file.Name}", totalFiles, i));
-                    files.Add(file);
+                    if (files.Count == 0) break;
+                    transform.OnError = OnError;
+                    try { files = await transform.TransformAsync(files, progress); }
+                    catch (Exception exception)
+                    {
+                        OnError?.Invoke(transform.Name, exception,
+                            $"Fail to run {transform.Name}: {exception.Message}");
+                    }
                 }
-                catch (Exception ex)
-                {
-                    OnError?.Invoke(path, ex, $"Fail to load DirectFile {path}: {ex.Message}");
-                }
+                return files;
             }
-
-            LoadedFiles = files;
-            return LoadedFiles;
-        });
+            catch
+            {
+                ReleaseFiles();
+                throw;
+            }
+        }
+        finally { _operations.Release(); }
     }
-    
-    public void Clear()
-    {
-        ReleaseFiles();
-        LoadedFiles = new();
-    }
-
-    public void Dispose() => Clear();
 
     public List<IVirtualFileInfo> LoadFile(List<string> paths)
     {
-        var addedFiles = paths
-            .Where(Path.Exists)
-            .Select(p => (IVirtualFileInfo)new DirectFileInfo(p))
-            .ToList();
-        
-        LoadedFiles.AddRange(addedFiles);
-        return addedFiles;
+        _operations.Wait();
+        try
+        {
+            ThrowIfDisposed();
+            var added = AddFiles(paths, null);
+            LoadedFiles.AddRange(added);
+            return added;
+        }
+        finally { _operations.Release(); }
     }
 
-    /// <summary>
-    /// Releases the handles of the files this instance opened. Only its own type is disposed: a file handed in from
-    /// somewhere else owns whatever it wraps.
-    /// </summary>
+    private List<IVirtualFileInfo> AddFiles(List<string> paths, IProgress<LoadProgress>? progress)
+    {
+        var added = new List<IVirtualFileInfo>();
+        foreach (var (path, index) in paths.WithIndex())
+        {
+            try
+            {
+                var file = new DirectFileInfo(path);
+                _ownedFiles.Add(file);
+                added.Add(file);
+                progress?.Report(new LoadProgress($"DirectFileSystem: Loading {file.Name}", paths.Count, index + 1));
+            }
+            catch (Exception exception)
+            {
+                OnError?.Invoke(path, exception, $"Fail to load DirectFile {path}: {exception.Message}");
+            }
+        }
+        return added;
+    }
+
+    public void Clear()
+    {
+        _operations.Wait();
+        try
+        {
+            ReleaseFiles();
+        }
+        finally { _operations.Release(); }
+    }
+
+    public void Dispose()
+    {
+        _operations.Wait();
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+            ReleaseFiles();
+        }
+        finally { _operations.Release(); }
+    }
+
     private void ReleaseFiles()
     {
-        foreach (var file in LoadedFiles)
-        {
-            if (file is DirectFileInfo direct)
-                direct.Dispose();
-        }
+        foreach (var file in _ownedFiles)
+            file.Dispose();
+        _ownedFiles.Clear();
     }
+
+    private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
 }

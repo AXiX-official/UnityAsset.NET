@@ -18,13 +18,16 @@ namespace UnityAsset.NET.BundleFiles
             Path = path;
         }
     
-        public static FileEntry Parse(IReader reader) => new FileEntry(
-            reader.ReadUInt64(),
-            reader.ReadUInt64(),
-            reader.ReadUInt32(),
-            reader.ReadNullTerminatedString()
-        );
-    
+        public static FileEntry Parse(IReader reader)
+        {
+            var offset = reader.ReadUInt64();
+            var size = reader.ReadUInt64();
+            var flags = reader.ReadUInt32();
+            if (!reader.TryReadNullTerminatedString(out var path))
+                throw new InvalidDataException("Failed to read file entry path.");
+            return new FileEntry(offset, size, flags, path);
+        }
+
         public void Serialize(IWriter writer)
         {
             writer.WriteUInt64(Offset);

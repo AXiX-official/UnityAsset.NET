@@ -31,16 +31,30 @@ namespace UnityAsset.NET.BundleFiles
             Flags = flags;
         }
 
-        public static Header Parse(IReader reader) => new Header(
-            reader.ReadNullTerminatedString(),
-            reader.ReadUInt32(),
-            reader.ReadNullTerminatedString(),
-            reader.ReadNullTerminatedString(),
-            reader.ReadInt64(),
-            reader.ReadUInt32(),
-            reader.ReadUInt32(),
-            (ArchiveFlags)reader.ReadUInt32()
-        );
+        public static Header Parse(IReader reader)
+        {
+            if (!reader.TryReadNullTerminatedString(out var signature))
+                throw new InvalidDataException("Failed to read signature.");
+            var version = reader.ReadUInt32();
+            if (!reader.TryReadNullTerminatedString(out var unityVersion))
+                throw new InvalidDataException("Failed to read version.");
+            if (!reader.TryReadNullTerminatedString(out var unityRevisionStr))
+                throw new InvalidDataException("Failed to read revision.");
+            var size = reader.ReadInt64();
+            var compressedBlocksInfoSize = reader.ReadUInt32();
+            var uncompressedBlocksInfoSize = reader.ReadUInt32();
+            var flags = (ArchiveFlags)reader.ReadUInt32();
+            return new Header(
+                signature,
+                version,
+                unityVersion,
+                unityRevisionStr,
+                size,
+                compressedBlocksInfoSize,
+                uncompressedBlocksInfoSize,
+                flags
+            );
+        }
 
         public static bool TryParse(IReader reader, [NotNullWhen(true)] out Header? header)
         {
@@ -90,8 +104,7 @@ namespace UnityAsset.NET.BundleFiles
 
         public bool NeedAlign()
         {
-            return Version >= 7 ||
-                   (UnityRevision is { Major: 2019, Minor: 4} && UnityRevision.Patch >= 15);
+            return Version >= 7 || UnityRevision is { Major: 2019, Minor: 4, Patch: >= 15};
         }
     }
 }

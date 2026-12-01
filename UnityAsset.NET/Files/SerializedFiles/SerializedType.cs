@@ -152,11 +152,13 @@ public sealed class SerializedType
         if ((value & 0x80000000) == 0)
         {
             reader.Seek((int)value);
-            return reader.ReadNullTerminatedString();
+            if (!reader.TryReadNullTerminatedString(out var str1))
+                throw new IOException($"Failed to read string at offset {value}");
+            return str1;
         }
         var offset = value & 0x7FFFFFFF;
-        if (CommonString.StringBuffer.TryGetValue(offset, out var str))
-            return str;
+        if (CommonString.StringBuffer.TryGetValue(offset, out var str2))
+            return str2;
         return offset.ToString();
     }
 

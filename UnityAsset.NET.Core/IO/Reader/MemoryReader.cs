@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 
 namespace UnityAsset.NET.IO.Reader
@@ -165,15 +166,17 @@ namespace UnityAsset.NET.IO.Reader
             #endif
         }
 
-        public string ReadNullTerminatedString()
+        public bool TryReadNullTerminatedString([NotNullWhen(true)] out string? result, int maxlength = int.MaxValue)
         {
-            var span = _data.Span.Slice(_position, _data.Length - _position);
+            result = null;
+            var span = _data.Span.Slice(_position, Math.Min(_data.Length - _position, maxlength));
             int nullTerminator = span.IndexOf((byte)0);
             if (nullTerminator < 0)
-                throw new IndexOutOfRangeException("Null terminator not found.");
+                return false;
             var strBytes = span.Slice(0, nullTerminator);
             _position += nullTerminator + 1;
-            return Encoding.UTF8.GetString(strBytes);
+            result = Encoding.UTF8.GetString(strBytes);
+            return true;
         }
 
         # endregion

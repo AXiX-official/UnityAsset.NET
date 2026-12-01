@@ -1,27 +1,35 @@
-using Microsoft.Win32.SafeHandles;
+using UnityAsset.NET.IO;
 
 namespace UnityAsset.NET.FileSystem;
 
-public interface IVirtualFile
+public interface IVirtualFile : ISeek
 {
-    public SafeFileHandle Handle { get; }
-    public long Length { get; }
-    public long Position { get; set; }
+    /// <summary>Reads up to count bytes. Zero means EOF; invalid buffer ranges consume nothing.</summary>
+    uint Read(Span<byte> buffer, uint offset, uint count);
 
-    public uint Read(Span<byte> buffer, uint offset, uint count);
-
-    public byte[] ReadBytes(uint count)
+    byte[] ReadBytes(uint count)
     {
-        var buffer = new byte[count];
-        Read(buffer, 0, count);
-        return buffer;
+        if (count > int.MaxValue) throw new ArgumentOutOfRangeException(nameof(count));
+        if (count > Length - Position) throw new EndOfStreamException();
+        var bytes = new byte[(int)count];
+        ReadExactly(bytes);
+        return bytes;
     }
 
-    public void ReadExactly(Span<byte> buffer)
+    void ReadExactly(Span<byte> buffer)
     {
-        var byteRead = Read(buffer, 0, (uint)buffer.Length);
-        if (byteRead != buffer.Length)
-            throw new Exception($"No enough bytes to read. Expect {buffer.Length} bytes but got {byteRead} bytes.");
+        var total = 0;
+        while (total < buffer.Length)
+        {
+            var read = Read(buffer, (uint)total, (uint)(buffer.Length - total));
+            if (read == 0) throw new EndOfStreamException();
+            total += checked((int)read);
+        }
     }
-    public IVirtualFile Clone();
+
+    static void ValidateRead(int bufferLength, uint offset, uint count)
+    {
+        if (offset > (uint)bufferLength) throw new ArgumentOutOfRangeException(nameof(offset));
+        if (count > (uint)bufferLength - offset) throw new ArgumentOutOfRangeException(nameof(count));
+    }
 }

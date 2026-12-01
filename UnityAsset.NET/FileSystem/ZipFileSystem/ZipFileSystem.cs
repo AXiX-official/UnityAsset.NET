@@ -7,14 +7,16 @@ public sealed class ZipFileSystem : IFileSystem
 {
     internal static readonly string ArchiveSeparator = "|";
     private readonly IFileSystem _source;
-    
     private readonly List<ZipFileInfo> _entries = new();
-    
+    private readonly SemaphoreSlim _operations = new(1, 1);
+    private bool _disposed;
+
     public IFileSystem.ErrorHandler? OnError { get; set; }
     public IReadOnlyList<IVirtualFileTransform> Transforms { get; }
     public List<IVirtualFileInfo> LoadedFiles { get; private set; } = new();
 
-    public ZipFileSystem(IFileSystem? source = null, IFileSystem.ErrorHandler? onError = null, IReadOnlyList<IVirtualFileTransform>? transforms = null)
+    public ZipFileSystem(IFileSystem? source = null, IFileSystem.ErrorHandler? onError = null,
+        IReadOnlyList<IVirtualFileTransform>? transforms = null)
     {
         _source = source ?? new DirectFileSystem.DirectFileSystem();
         OnError = onError;
@@ -22,92 +24,128 @@ public sealed class ZipFileSystem : IFileSystem
         Transforms = transforms ?? [];
     }
 
-    /// <summary>
-    /// Entries above <see cref="SpillThreshold"/>  bytes are inflated to a temp file instead of a buffer.
-    /// </summary>
-    public long SpillThreshold { get; set; } = Setting.ZipSpillThreshold;
-
-    /// <summary>
-    /// Where an entry above <see cref="SpillThreshold"/> is written.
-    /// </summary>
+    public int SpillThreshold { get; set; } = Setting.ZipSpillThreshold;
     public string SpillDirectory { get; set; } = Setting.ZipSpillDirectory;
-    
+
     public async Task<List<IVirtualFileInfo>> LoadAsync(List<string> paths, IProgress<LoadProgress>? progress = null)
     {
-        var files = new List<IVirtualFileInfo>();
-        var noneArchivePaths = new List<string>();
-        
-        ReleaseEntries();
-        LoadedFiles = new List<IVirtualFileInfo>();
-
+        await _operations.WaitAsync();
         try
         {
-            await Task.Run(() =>
+            ThrowIfDisposed();
+            ClearOwnedFiles();
+            var files = new List<IVirtualFileInfo>();
+            var noneArchivePaths = new List<string>();
+            try
             {
-                foreach (var (path, index) in paths.WithIndex())
+                await Task.Run(() =>
                 {
-                    try
+                    foreach (var (path, index) in paths.WithIndex())
                     {
-                        if (IsArchive(path))
-                            Expand(path, files, progress);
-                        else
-                            noneArchivePaths.Add(path);
+                        try
+                        {
+                            if (IsArchive(path))
+                                Expand(path, files, progress);
+                            else
+                                noneArchivePaths.Add(path);
+                        }
+                        catch (Exception exception)
+                        {
+                            OnError?.Invoke(path, exception, $"Fail to read archive {path}: {exception.Message}");
+                        }
+                        progress?.Report(new LoadProgress(
+                            $"ZipFileSystem: {Path.GetFileName(path)}", paths.Count, index + 1));
                     }
-                    catch (Exception exception)
-                    {
-                        OnError?.Invoke(path, exception, $"Fail to read archive {path}: {exception.Message}");
-                    }
-
-                    progress?.Report(new LoadProgress(
-                        $"ZipFileSystem: {Path.GetFileName(path)}", paths.Count, index + 1));
-                }
-            });
-
-            if (noneArchivePaths.Count > 0)
-            {
-                files.AddRange(await _source.LoadAsync(noneArchivePaths, progress));
+                });
+                if (noneArchivePaths.Count > 0)
+                    files.AddRange(await _source.LoadAsync(noneArchivePaths, progress));
+                files = await RunTransformsAsync(files, progress);
             }
-
-            files = await RunTransformsAsync(files, progress);
+            catch (Exception loadError)
+            {
+                try { ClearOwnedFiles(); }
+                catch (Exception cleanupError)
+                {
+                    throw new AggregateException("Archive loading and cleanup both failed.", loadError, cleanupError);
+                }
+                throw;
+            }
+            LoadedFiles = files;
+            return files;
         }
-        catch
+        finally { _operations.Release(); }
+    }
+
+    public List<IVirtualFileInfo> LoadFile(List<string> paths)
+    {
+        _operations.Wait();
+        try
         {
-            ReleaseEntries();
-            throw;
+            ThrowIfDisposed();
+            var added = new List<IVirtualFileInfo>();
+            foreach (var path in paths)
+            {
+                var separator = path.IndexOf(ArchiveSeparator, StringComparison.Ordinal);
+                if (separator < 0)
+                {
+                    added.AddRange(_source.LoadFile([path]));
+                    continue;
+                }
+                try
+                {
+                    var archivePath = path[..separator];
+                    var entryPath = path[(separator + ArchiveSeparator.Length)..];
+                    using var archive = ZipFile.OpenRead(archivePath);
+                    var entry = archive.GetEntry(entryPath);
+                    if (entry is not null && !IsDirectory(entry))
+                        AddEntry(archivePath, entry, archive.Entries.IndexOf(entry), added);
+                }
+                catch (Exception exception)
+                {
+                    OnError?.Invoke(path, exception, $"Fail to read archive entry {path}: {exception.Message}");
+                }
+            }
+            LoadedFiles.AddRange(added);
+            return added;
         }
-
-        LoadedFiles = files;
-        return files;
+        finally { _operations.Release(); }
     }
 
     public void Clear()
     {
-        ReleaseEntries();
-        LoadedFiles = new List<IVirtualFileInfo>();
-        _source.Clear();
+        _operations.Wait();
+        try
+        {
+            ClearOwnedFiles();
+        }
+        finally { _operations.Release(); }
     }
 
-    private async Task<List<IVirtualFileInfo>> RunTransformsAsync(
-        List<IVirtualFileInfo> files,
+    public void Dispose()
+    {
+        _operations.Wait();
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+            ClearOwnedFiles(disposeSource: true);
+        }
+        finally { _operations.Release(); }
+    }
+
+    private async Task<List<IVirtualFileInfo>> RunTransformsAsync(List<IVirtualFileInfo> files,
         IProgress<LoadProgress>? progress)
     {
         foreach (var transform in Transforms)
         {
-            if (files.Count == 0)
-                break;
-
+            if (files.Count == 0) break;
             transform.OnError = OnError;
-            try
-            {
-                files = await transform.TransformAsync(files, progress);
-            }
+            try { files = await transform.TransformAsync(files, progress); }
             catch (Exception exception)
             {
-                OnError?.Invoke(transform.Name, exception,
-                    $"Fail to run {transform.Name}: {exception.Message}");
+                OnError?.Invoke(transform.Name, exception, $"Fail to run {transform.Name}: {exception.Message}");
             }
         }
-
         return files;
     }
 
@@ -117,27 +155,66 @@ public sealed class ZipFileSystem : IFileSystem
         {
             using var stream = File.OpenRead(path);
             Span<byte> head = stackalloc byte[4];
-            if (stream.Read(head) < 4)
-                return false;
-
-            // PK\3\4 (a normal archive), PK\5\6 (an empty one), PK\7\8 (spanned).
-            return head[0] == (byte)'P' && head[1] == (byte)'K' && head[2] is 3 or 5 or 7;
+            var read = 0;
+            while (read < head.Length)
+            {
+                var count = stream.Read(head[read..]);
+                if (count == 0) return false;
+                read += count;
+            }
+            return head.SequenceEqual("PK\x03\x04"u8) ||
+                   head.SequenceEqual("PK\x05\x06"u8) ||
+                   head.SequenceEqual("PK\x07\x08"u8);
         }
-        catch
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return false;
         }
     }
-    
+
+    private void Expand(string archivePath, List<IVirtualFileInfo> into, IProgress<LoadProgress>? progress)
+    {
+        using var archive = ZipFile.OpenRead(archivePath);
+        foreach (var (entry, index) in archive.Entries.WithIndex())
+        {
+            if (IsDirectory(entry))
+                continue;
+            try
+            {
+                AddEntry(archivePath, entry, index, into);
+            }
+            catch (Exception exception)
+            {
+                var path = archivePath + ArchiveSeparator + entry.FullName;
+                OnError?.Invoke(path, exception, $"Fail to read archive entry {path}: {exception.Message}");
+            }
+            progress?.Report(new LoadProgress($"ZipFileSystem: {entry.FullName}", archive.Entries.Count, index + 1));
+        }
+    }
+
+    private void AddEntry(string archivePath, ZipArchiveEntry entry, int entryIndex, List<IVirtualFileInfo> into)
+    {
+        using var stream = entry.Open();
+        var type = FileTypeHelper.GetFileType(stream, entry.Length);
+        var file = new ZipFileInfo(archivePath, entry.FullName, entryIndex, entry.Length, type, Materialise);
+        _entries.Add(file);
+        into.Add(file);
+    }
+
+    private static bool IsDirectory(ZipArchiveEntry entry)
+        => entry.FullName.EndsWith('/') || entry.Name.Length == 0;
+
     private ZipEntryStorage Materialise(ZipFileInfo info)
     {
         try
         {
             using var archive = ZipFile.OpenRead(info.ArchivePath);
-            var entry = archive.GetEntry(info.EntryPath)
-                        ?? throw new FileNotFoundException(
-                            $"Entry {info.EntryPath} is no longer in {info.ArchivePath}.");
-            
+            if (info.EntryIndex < 0 || info.EntryIndex >= archive.Entries.Count)
+                throw new InvalidDataException($"Entry {info.Path} is no longer at its listed directory position.");
+            var entry = archive.Entries[info.EntryIndex];
+            if (!string.Equals(entry.FullName, info.EntryPath, StringComparison.Ordinal) || entry.Length != info.Length)
+                throw new InvalidDataException($"Entry {info.Path} changed name or size since it was listed.");
+
             if (entry.Length <= SpillThreshold)
                 return ZipEntryStorage.InMemory(ReadEntry(entry));
 
@@ -145,7 +222,8 @@ public sealed class ZipFileSystem : IFileSystem
             try
             {
                 return ZipEntryStorage.OnDisk(
-                    File.OpenHandle(spillPath), entry.Length, spillPath);
+                    File.OpenHandle(spillPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete),
+                    entry.Length, spillPath, TryDelete);
             }
             catch
             {
@@ -160,110 +238,69 @@ public sealed class ZipFileSystem : IFileSystem
         }
     }
 
-    private void Expand(string archivePath, List<IVirtualFileInfo> into, IProgress<LoadProgress>? progress)
-    {
-        using var archive = ZipFile.OpenRead(archivePath);
-        var entries = archive.Entries.Where(entry => !IsDirectory(entry)).ToList();
-        
-        foreach (var (entry, index) in entries.WithIndex())
-        {
-            progress?.Report(new LoadProgress($"ZipFileSystem: {entry.FullName}", entries.Count, index + 1));
-            
-            var file = new ZipFileInfo(archivePath, entry.FullName, entry.Length, Materialise);
-
-            _entries.Add(file);
-            into.Add(file);
-        }
-    }
-
-    /// <summary>A directory entry carries no content and no name worth reporting.</summary>
-    private static bool IsDirectory(ZipArchiveEntry entry)
-        => entry.FullName.EndsWith('/') || entry.Name.Length == 0;
-    
     private static byte[] ReadEntry(ZipArchiveEntry entry)
     {
-        var length = checked((int)entry.Length);
-        var data = new byte[length];
+        var data = new byte[checked((int)entry.Length)];
         using var stream = entry.Open();
-
-        var read = 0;
-        while (read < length)
-        {
-            var count = stream.Read(data, read, length - read);
-            if (count == 0)
-                break;
-
-            read += count;
-        }
-
-        // A central directory that disagrees with the payload is a damaged archive, not something to pad.
-        return read == length ? data : data[..read];
+        stream.ReadExactly(data);
+        if (stream.ReadByte() != -1)
+            throw new InvalidDataException($"Entry {entry.FullName} contains more bytes than its declared length.");
+        return data;
     }
 
     private string Spill(ZipArchiveEntry entry)
     {
         var directory = string.IsNullOrWhiteSpace(SpillDirectory) ? Setting.ZipSpillDirectory : SpillDirectory;
         Directory.CreateDirectory(directory);
-
         var spillPath = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".bin");
-        using var source = entry.Open();
-        using var target = File.Create(spillPath);
-        source.CopyTo(target);
-        return spillPath;
-    }
-
-    /// <summary>Releases every entry of the current load, including the ones a stage consumed and anything spilled.</summary>
-    private void ReleaseEntries()
-    {
-        foreach (var entry in _entries)
-        {
-            // The handle has to go before the file can be deleted on Windows, so this order is not cosmetic.
-            entry.Dispose();
-
-            if (entry.SpillPath is { } spillPath)
-                TryDelete(spillPath);
-        }
-
-        _entries.Clear();
-    }
-
-    /// <summary>
-    /// Deletes a spilled payload. A temp file that will not delete is reported rather than hidden: it is the caller's
-    /// disk, and a temp directory quietly filling up is the kind of failure only noticed when it is too late.
-    /// </summary>
-    private void TryDelete(string spillPath)
-    {
         try
         {
-            File.Delete(spillPath);
+            using var source = entry.Open();
+            using var target = new FileStream(spillPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            source.CopyTo(target);
+            if (target.Length != entry.Length)
+                throw new InvalidDataException($"Entry {entry.FullName} does not match its declared length.");
+            return spillPath;
         }
+        catch
+        {
+            TryDelete(spillPath);
+            throw;
+        }
+    }
+
+    private void ClearOwnedFiles(bool disposeSource = false)
+    {
+        List<Exception>? errors = null;
+        // An error callback is user code and can itself throw. Release every owner before propagating it.
+        foreach (var entry in _entries)
+        {
+            try { entry.Dispose(); }
+            catch (Exception exception) { (errors ??= new()).Add(exception); }
+        }
+        _entries.Clear();
+        try
+        {
+            if (disposeSource)
+                _source.Dispose();
+            else
+                _source.Clear();
+        }
+        catch (Exception exception) { (errors ??= new()).Add(exception); }
+        finally { LoadedFiles = new(); }
+
+        if (errors is not null)
+            throw new AggregateException("One or more archive resources could not be cleaned up.", errors);
+    }
+
+    private void TryDelete(string spillPath)
+    {
+        try { File.Delete(spillPath); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             OnError?.Invoke(spillPath, exception, $"Fail to delete spilled entry {spillPath}: {exception.Message}");
         }
     }
-    
-    public List<IVirtualFileInfo> LoadFile(List<string> paths)
-    {
-        var directFiles = paths.Where(p => !p.Contains(ArchiveSeparator)).ToList();
-        var archiveFiles = paths.Where(p => p.Contains(ArchiveSeparator)).ToList();
-        
-        var addedFiles = _source.LoadFile(directFiles);
-        
-        foreach (var group in archiveFiles
-                     .Select(p => p.Split(ArchiveSeparator, 2))
-                     .Where(parts => parts.Length == 2)
-                     .GroupBy(parts => parts[0], parts => parts[1], StringComparer.Ordinal))
-        {
-            using var archive = ZipFile.OpenRead(group.Key);
-            foreach (var entryName in group)
-            {
-                var entry = archive.GetEntry(entryName);
-                if (entry is null) continue;
-                addedFiles.Add(new ZipFileInfo(group.Key, entry.FullName, entry.Length, Materialise));
-            }
-        }
 
-        return addedFiles;
-    }
+    private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
 }

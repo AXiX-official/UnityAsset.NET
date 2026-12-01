@@ -1,23 +1,59 @@
-using UnityAsset.NET.Enums;
 using UnityAsset.NET.Files.SerializedFiles;
-using UnityAsset.NET.IO;
 using UnityAsset.NET.IO.Reader;
 
 namespace UnityAsset.NET.FileSystem;
 
 public static class FileTypeHelper
 {
+    private const int ClassificationBytes = 48;
+
     public static FileType GetFileType(IVirtualFileInfo fileInfo)
+        => GetFileType(fileInfo.GetFile());
+
+    public static FileType GetFileType(IVirtualFile file)
     {
-        var reader = new CustomFileReader(fileInfo);
-        
-        if (SerializedFileHeader.TryParse(reader, out _))
-            return FileType.SerializedFile;
-        
-        reader.Position = 0;
-        if (BundleFiles.Header.TryParse(reader, out _))
+        var position = file.Position;
+        try
+        {
+            file.Position = 0;
+            Span<byte> head = stackalloc byte[ClassificationBytes];
+            var read = 0;
+            while (read < head.Length)
+            {
+                var count = file.Read(head, (uint)read, (uint)(head.Length - read));
+                if (count == 0) break;
+                read += checked((int)count);
+            }
+            return GetFileType(head[..read], file.Length);
+        }
+        finally { file.Position = position; }
+    }
+
+    public static FileType GetFileType(Stream stream, long length)
+    {
+        Span<byte> head = stackalloc byte[ClassificationBytes];
+        var read = 0;
+        while (read < head.Length)
+        {
+            var count = stream.Read(head[read..]);
+            if (count == 0) break;
+            read += count;
+        }
+        return GetFileType(head[..read], length);
+    }
+
+    public static FileType GetFileType(ReadOnlySpan<byte> head, long length)
+    {
+        if (length < 0)
+            throw new ArgumentOutOfRangeException(nameof(length));
+        if (head.Length >= 8 && head[..8].SequenceEqual("UnityFS\0"u8))
             return FileType.BundleFile;
-        
+        if (head.Length < 20 || length < 20)
+            return FileType.ResourceFile;
+
+        if (SerializedFileHeader.TryParse(new MemoryReader(head[..Math.Min(head.Length, ClassificationBytes)].ToArray()), out _))
+            return FileType.SerializedFile;
+
         return FileType.ResourceFile;
     }
 }

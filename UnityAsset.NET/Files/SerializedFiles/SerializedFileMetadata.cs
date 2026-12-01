@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text;
 using UnityAsset.NET.Enums;
 using UnityAsset.NET.IO;
@@ -45,7 +44,8 @@ public sealed class SerializedFileMetadata
     {
         sharedSubTrees ??= new SharedSubTreeTable();
 
-        var unityVersion = reader.ReadNullTerminatedString();
+        if (!reader.TryReadNullTerminatedString(out var unityVersion))
+            throw new IOException("Failed to read Unity version string");
         var targetPlatform = (BuildTarget)reader.ReadUInt32();
         var typeTreeEnabled = reader.ReadBoolean();
         var extractedTypeTrees = new Dictionary<Hash128, List<SerializedType>>();
@@ -86,7 +86,8 @@ public sealed class SerializedFileMetadata
                     serializedType.SubTreeHashList, sharedSubTrees);
             }
         }
-        var userInformation = reader.ReadNullTerminatedString();
+        if (!reader.TryReadNullTerminatedString(out var userInformation))
+            throw new IOException("Failed to read user information");
         return new SerializedFileMetadata(unityVersion, targetPlatform, typeTreeEnabled, types, assetInfos, scriptTypes, externals, refTypes, userInformation, extractedTypeTrees);
     }
     

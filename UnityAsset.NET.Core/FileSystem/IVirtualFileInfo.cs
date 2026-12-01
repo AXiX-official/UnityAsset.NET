@@ -1,13 +1,18 @@
-using Microsoft.Win32.SafeHandles;
+using UnityAsset.NET.IO;
+using UnityAsset.NET.IO.Reader;
 
 namespace UnityAsset.NET.FileSystem;
 
-public interface IVirtualFileInfo
+public interface IVirtualFileInfo : IReaderProvider
 {
-    public SafeFileHandle Handle { get; }
-    public string Path { get; }
-    public string Name { get; }
-    public long Length { get; }
-    public FileType FileType { get; }
-    public IVirtualFile GetFile();
+    string Path { get; }
+    string Name { get; }
+    long Length { get; }
+    FileType FileType { get; }
+
+    IVirtualFileInfo? Source => null;
+
+    IVirtualFile GetFile();
+
+    IReader IReaderProvider.CreateReader(Endianness endian) => new CustomFileReader(this, endian);
 }

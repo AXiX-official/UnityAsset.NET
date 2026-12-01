@@ -20,11 +20,20 @@ public class SerializedTypeReference
         AsmName = asmName;
     }
     
-    public static SerializedTypeReference Parse(IReader reader) => new (
-        reader.ReadNullTerminatedString(),
-        reader.ReadNullTerminatedString(),
-        reader.ReadNullTerminatedString()
-    );
+    public static SerializedTypeReference Parse(IReader reader)
+    {
+        if (!reader.TryReadNullTerminatedString(out var className))
+            throw new IOException("Failed to read class name string");
+        if (!reader.TryReadNullTerminatedString(out var nameSpace))
+            throw new IOException("Failed to read namespace string");
+        if (!reader.TryReadNullTerminatedString(out var asmName))
+            throw new IOException("Failed to read assembly name string");
+        return new(
+            className,
+            nameSpace,
+            asmName
+        );
+    }
 
     public void Serialize(IWriter writer)
     {

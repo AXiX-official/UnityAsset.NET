@@ -1,15 +1,16 @@
-namespace UnityAsset.NET.Extensions;
-
-public static class ListExtension
+namespace UnityAsset.NET.Extensions
 {
-    public static IEnumerable<(T Item, int Index)> WithIndex<T>(this List<T> self)
+    public static class ListExtension
     {
-        var len = self.Count;
-        int index = 0;
-        while (index < len)
+        public static IEnumerable<(T Item, int Index)> WithIndex<T>(this IReadOnlyList<T> self)
         {
-            yield return (self[index], index);
-            index++;
+            var len = self.Count;
+            int index = 0;
+            while (index < len)
+            {
+                yield return (self[index], index);
+                index++;
+            }
         }
     }
 }

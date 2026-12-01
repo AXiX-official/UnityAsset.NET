@@ -1,115 +1,132 @@
 using Microsoft.Win32.SafeHandles;
-using DirectFileCursor = UnityAsset.NET.FileSystem.DirectFileSystem.DirectFile;
+using UnityAsset.NET.FileSystem.DirectFileSystem;
 
 namespace UnityAsset.NET.FileSystem.ZipFileSystem;
 
 internal sealed class ZipFileInfo : IVirtualFileInfo, IDisposable
 {
-    private readonly Lazy<ZipEntryStorage> _storage;
+    private readonly Lock _gate = new();
+    private readonly Func<ZipFileInfo, ZipEntryStorage> _materialise;
+    private ZipEntryStorage? _storage;
+    private bool _disposed;
 
-    public ZipFileInfo(string archivePath, string entryPath, long length,
+    public ZipFileInfo(string archivePath, string entryPath, int entryIndex, long length, FileType fileType,
         Func<ZipFileInfo, ZipEntryStorage> materialise)
     {
         ArchivePath = archivePath;
         EntryPath = entryPath;
-        
+        EntryIndex = entryIndex;
         Path = archivePath + ZipFileSystem.ArchiveSeparator + entryPath;
         Name = entryPath;
         Length = length;
-        _storage = new Lazy<ZipEntryStorage>(() => materialise(this), LazyThreadSafetyMode.ExecutionAndPublication);
-        
-        FileType = FileTypeHelper.GetFileType(this);
+        FileType = fileType;
+        _materialise = materialise;
     }
 
-    /// <summary>Where the entry comes from: the archive has to be reopened when the bytes are finally wanted.</summary>
     internal string ArchivePath { get; }
-
-    /// <summary>The entry's name inside the archive, as the central directory spells it.</summary>
     internal string EntryPath { get; }
-
-    public SafeFileHandle Handle { get; } = new(IntPtr.Zero, ownsHandle: false);
-
+    internal int EntryIndex { get; }
     public string Path { get; }
-
     public string Name { get; }
-
     public long Length { get; }
-
     public FileType FileType { get; }
 
-    /// <summary>Why the probe could not name this entry, or null when it did.</summary>
-    public string? UnrecognisedReason { get; }
+    public IVirtualFile GetFile()
+    {
+        lock (_gate)
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(Path);
+            _storage ??= _materialise(this);
+            return _storage.Open();
+        }
+    }
 
-    /// <summary>Whether the payload has been read yet. An entry nobody opened holds nothing and leaks nothing.</summary>
-    internal bool IsMaterialised => _storage.IsValueCreated;
-
-    /// <summary>Where the bytes were spilled, or null while the entry is unopened or held in a buffer.</summary>
-    internal string? SpillPath => IsMaterialised ? _storage.Value.SpillPath : null;
-
-    /// <summary>A fresh cursor over the payload, materialising it on the first call.</summary>
-    public IVirtualFile GetFile() => _storage.Value.File;
-
-    /// <summary>Releases the payload if there is one. Deleting a spilled file is the file system's job.</summary>
     public void Dispose()
     {
-        if (_storage.IsValueCreated)
-            _storage.Value.Dispose();
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _storage?.Dispose();
+        }
     }
 }
 
 internal sealed class ZipEntryStorage : IDisposable
 {
-    private readonly byte[]? _data;
+    private readonly object _gate = new();
+    private byte[]? _data;
     private readonly SafeFileHandle? _handle;
+    private readonly Action<string>? _delete;
+    private bool _disposed;
 
-    private ZipEntryStorage(byte[]? data, SafeFileHandle? handle, long length, string? spillPath)
+    private ZipEntryStorage(byte[]? data, SafeFileHandle? handle, long length, string? spillPath, Action<string>? delete)
     {
         _data = data;
         _handle = handle;
         Length = length;
         SpillPath = spillPath;
+        _delete = delete;
     }
 
-    public static ZipEntryStorage InMemory(byte[] data) => new(data, null, data.LongLength, null);
+    public static ZipEntryStorage InMemory(byte[] data)
+        => new(data, null, data.LongLength, null, null);
 
-    public static ZipEntryStorage OnDisk(SafeFileHandle handle, long length, string spillPath)
-        => new(null, handle, length, spillPath);
+    public static ZipEntryStorage OnDisk(SafeFileHandle handle, long length, string spillPath, Action<string> delete)
+        => new(null, handle, length, spillPath, delete);
 
     public long Length { get; }
-
-    /// <summary>Where the bytes were spilled, or null when they are in a buffer. The file system that created it deletes
-    /// it; this type only closes the read handle it owns.</summary>
     public string? SpillPath { get; }
 
-    /// <summary>
-    /// A fresh cursor. A spilled entry shares one read handle the way a file on disk does, so a cursor is a position and
-    /// nothing else; an in-memory entry copies nothing either, it points at the same buffer.
-    /// </summary>
-    public IVirtualFile File => _data is { } data ? new MemoryFile(data) : new DirectFileCursor(_handle!, 0, Length);
-
-    /// <summary>
-    /// Closes the read handle. Deleting the spilled file is the file system's job, because it is the one holding the error
-    /// channel a failed delete has to be reported through.
-    /// </summary>
-    public void Dispose() => _handle?.Dispose();
-
-    /// <summary>A cursor over the inflated bytes: a position into a buffer nobody else can move.</summary>
-    private sealed class MemoryFile(byte[] bytes) : IVirtualFile
+    public IVirtualFile Open()
     {
-        public SafeFileHandle Handle { get; } = new(IntPtr.Zero, ownsHandle: false);
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            IVirtualFile cursor = _data is { } bytes
+                ? new MemoryFile(bytes)
+                : new DirectFile(_handle!, 0, Length);
+            return new StorageCursor(this, cursor);
+        }
+    }
 
-        public long Length => bytes.Length;
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _handle?.Dispose();
+            _data = null;
+            if (SpillPath is { } path)
+                _delete!(path);
+        }
+    }
 
-        public long Position { get; set; }
+    private void ThrowIfDisposed()
+    {
+        if (_disposed)
+            throw new ObjectDisposedException(SpillPath ?? nameof(ZipEntryStorage));
+    }
+
+    // Memory-backed and disk-backed cursors share the same lifetime rule.
+    private sealed class StorageCursor(ZipEntryStorage owner, IVirtualFile cursor) : IVirtualFile
+    {
+        public long Length => cursor.Length;
+        public long Position
+        {
+            get { lock (owner._gate) { owner.ThrowIfDisposed(); return cursor.Position; } }
+            set { lock (owner._gate) { owner.ThrowIfDisposed(); cursor.Position = value; } }
+        }
 
         public uint Read(Span<byte> buffer, uint offset, uint count)
         {
-            var length = checked((int)Math.Min(count, Math.Max(0, Length - Position)));
-            bytes.AsSpan(checked((int)Position), length).CopyTo(buffer.Slice(checked((int)offset), length));
-            Position += length;
-            return (uint)length;
+            lock (owner._gate)
+            {
+                owner.ThrowIfDisposed();
+                return cursor.Read(buffer, offset, count);
+            }
         }
-
-        public IVirtualFile Clone() => new MemoryFile(bytes) { Position = Position };
     }
 }

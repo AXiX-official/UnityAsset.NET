@@ -1,87 +1,44 @@
-using Microsoft.Win32.SafeHandles;
+namespace UnityAsset.NET.FileSystem;
 
-namespace UnityAsset.NET.FileSystem
+public sealed class SliceFile : IVirtualFile
 {
-    public class SliceFile : IVirtualFile, IEquatable<SliceFile>
+    private readonly IVirtualFile _source;
+    private readonly long _offset;
+    private long _position;
+
+    public SliceFile(IVirtualFile source, long offset, long length)
     {
-        private readonly IVirtualFile _source;
-        private readonly ulong _offset;
-        private long _position;
+        if (source is null) throw new ArgumentNullException(nameof(source));
+        ValidateRange(source.Length, offset, length);
+        _source = source;
+        _offset = offset;
+        Length = length;
+    }
 
-        public SliceFile(IVirtualFile source, ulong offset, ulong length)
+    public long Length { get; }
+    public long Position
+    {
+        get => _position;
+        set
         {
-            if (offset + length > (ulong)source.Length)
-                throw new ArgumentOutOfRangeException();
-            _source = source.Clone();
-            _offset = offset;
-            Handle = _source.Handle;
-            Length = (long)length;
-            Position = 0;
+            if (value < 0 || value > Length) throw new ArgumentOutOfRangeException(nameof(value));
+            _position = value;
         }
+    }
 
-        public SafeFileHandle Handle { get; }
-        public long Length { get; }
-        public long Position
-        {
-            get => _position;
-            set
-            {
-                if (value < 0 || value > Length)
-                    throw new ArgumentOutOfRangeException(nameof(value));
-                _position = value;
-                _source.Position = (long)_offset + value;
-            }
-        }
+    public uint Read(Span<byte> buffer, uint offset, uint count)
+    {
+        IVirtualFile.ValidateRead(buffer.Length, offset, count);
+        var available = (uint)Math.Min(count, Length - Position);
+        _source.Position = _offset + Position;
+        var read = _source.Read(buffer, offset, available);
+        _position += read;
+        return read;
+    }
 
-        public uint Read(Span<byte> buffer, uint offset, uint count)
-        {
-            if (offset > (uint)buffer.Length || count > (uint)buffer.Length - offset)
-                throw new ArgumentOutOfRangeException(
-                    nameof(count),
-                    $"Reading {count} bytes at offset {offset} does not fit in a {buffer.Length}-byte buffer.");
-
-            var remaining = Length - _position;
-            if (remaining <= 0)
-                return 0;
-
-            var sliceCount = Math.Min(count, (uint)remaining);
-
-            _source.Position = (long)_offset + _position;
-            var read = _source.Read(buffer, offset, sliceCount);
-
-            _position += read;
-            return read;
-        }
-
-        public virtual IVirtualFile Clone()
-        {
-            var ret = new SliceFile(_source, _offset, (ulong)Length);
-            ret.Position = Position;
-            return ret;
-        }
-
-        public bool Equals(SliceFile? other)
-        {
-            if (ReferenceEquals(this, other))
-                return true;
-
-            if (other is null)
-                return false;
-
-            return Equals(_source, other._source)
-                   && _offset == other._offset
-                   && Length == other.Length;
-        }
-
-        public override bool Equals(object? obj)
-            => obj is SliceFile other && Equals(other);
-
-        public override int GetHashCode()
-        {
-            return HashCode.Combine(
-                _source,
-                _offset,
-                Length);
-        }
+    internal static void ValidateRange(long sourceLength, long offset, long length)
+    {
+        if (offset < 0 || offset > sourceLength) throw new ArgumentOutOfRangeException(nameof(offset));
+        if (length < 0 || length > sourceLength - offset) throw new ArgumentOutOfRangeException(nameof(length));
     }
 }

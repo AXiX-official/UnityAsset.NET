@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace UnityAsset.NET.IO.Reader
 {
     public class SlicedReader : IReader
@@ -5,8 +7,8 @@ namespace UnityAsset.NET.IO.Reader
         protected readonly IReader BaseReader;
         private readonly ulong _offset;
 
-        public static Exception BeyondSlice(string what, long position, long length) =>
-            new Exception($"Trying to read beyond slice range: {what} at offset {position} of a {length}-byte slice.");
+        public static EndOfStreamException BeyondSlice(string what, long position, long length) =>
+            new($"Trying to read beyond slice range: {what} at offset {position} of a {length}-byte slice.");
 
         # region ISeek
 
@@ -43,7 +45,7 @@ namespace UnityAsset.NET.IO.Reader
         {
             IReader.ValidCount(buffer.Length, offset, count, nameof(offset), nameof(count));
 
-            var bytesToRead = Math.Min(count, (int)Math.Max(0, Length - Position));
+            var bytesToRead = (int)Math.Min(count, Math.Max(0, Length - Position));
             if (bytesToRead == 0)
                 return 0;
 
@@ -52,7 +54,7 @@ namespace UnityAsset.NET.IO.Reader
 
         public byte ReadByte()
         {
-            if (Position + 1 > Length)
+            if (Position == Length)
                 throw BeyondSlice("a byte", Position, Length);
             return BaseReader.ReadByte();
         }
@@ -61,7 +63,7 @@ namespace UnityAsset.NET.IO.Reader
         {
             if (count < 0)
                 throw new ArgumentOutOfRangeException(nameof(count), "Count must be non-negative.");
-            if (Position + count > Length)
+            if (count > Length - Position)
                 throw BeyondSlice($"{count} bytes", Position, Length);
             return BaseReader.ReadBytes(count);
         }
@@ -70,94 +72,90 @@ namespace UnityAsset.NET.IO.Reader
         {
             if (count < 0)
                 throw new ArgumentOutOfRangeException(nameof(count), "Count must be non-negative.");
-            if (Position + count > Length)
+            if (count > Length - Position)
                 throw BeyondSlice($"{count} bytes", Position, Length);
             return BaseReader.ReadSpan(count);
         }
 
         public short ReadInt16()
         {
-            if (Position + 2 > Length)
+            if (2 > Length - Position)
                 throw BeyondSlice("2 bytes", Position, Length);
             return BaseReader.ReadInt16();
         }
 
         public ushort ReadUInt16()
         {
-            if (Position + 2 > Length)
+            if (2 > Length - Position)
                 throw BeyondSlice("2 bytes", Position, Length);
             return BaseReader.ReadUInt16();
         }
 
         public int ReadInt32()
         {
-            if (Position + 4 > Length)
+            if (4 > Length - Position)
                 throw BeyondSlice("4 bytes", Position, Length);
             return BaseReader.ReadInt32();
         }
 
         public uint ReadUInt32()
         {
-            if (Position + 4 > Length)
+            if (4 > Length - Position)
                 throw BeyondSlice("4 bytes", Position, Length);
             return BaseReader.ReadUInt32();
         }
 
         public long ReadInt64()
         {
-            if (Position + 8 > Length)
+            if (8 > Length - Position)
                 throw BeyondSlice("8 bytes", Position, Length);
             return BaseReader.ReadInt64();
         }
 
         public ulong ReadUInt64()
         {
-            if (Position + 8 > Length)
+            if (8 > Length - Position)
                 throw BeyondSlice("8 bytes", Position, Length);
             return BaseReader.ReadUInt64();
         }
 
         public float ReadSingle()
         {
-            if (Position + 4 > Length)
+            if (4 > Length - Position)
                 throw BeyondSlice("4 bytes", Position, Length);
             return BaseReader.ReadSingle();
         }
 
         public double ReadDouble()
         {
-            if (Position + 8 > Length)
+            if (8 > Length - Position)
                 throw BeyondSlice("8 bytes", Position, Length);
             return BaseReader.ReadDouble();
         }
 
-        public string ReadNullTerminatedString()
+        public bool TryReadNullTerminatedString([NotNullWhen(true)] out string? result, int maxlength = int.MaxValue)
         {
-            var str = BaseReader.ReadNullTerminatedString();
-
-            // Only a read that reached past the end of the slice is out of bounds. A cursor that lands exactly on Length
-            // is fine: a null-terminated field is frequently the last one in an asset, and its terminator is the slice's
-            // final byte. Rejecting that made every asset whose last field was a string unreadable.
-            if (Position > Length)
-                throw BeyondSlice($"a null-terminated string of {str.Length} chars", Position, Length);
-
-            return str;
+            return BaseReader.TryReadNullTerminatedString(out result, Math.Min(maxlength, (int)(Length - Position)));
         }
 
         public SlicedReader(IReaderProvider readerProvider, ulong start, ulong length,
             Endianness endian = Endianness.BigEndian)
         {
+            if (start > long.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(start));
+            if (length > long.MaxValue - start)
+                throw new ArgumentOutOfRangeException(nameof(length));
             BaseReader = readerProvider.CreateReader(endian);
             _offset = start;
             Length = (long)length;
-            if ((long)start + Length > BaseReader.Length)
+            if (start > (ulong)BaseReader.Length || length > (ulong)BaseReader.Length - start)
                 throw new ArgumentOutOfRangeException(nameof(length),
                     $"Slice [{start}, {start + length}) does not fit in a reader of length {BaseReader.Length}.");
             BaseReader.Position = (long)_offset;
         }
     }
 
-    public class SlicedReaderProvider : IReaderProvider
+    public class SlicedReaderProvider : IReaderProvider, IReaderRangeProvider
     {
         public readonly IReaderProvider BaseReaderProvider;
         public readonly ulong Offset;
@@ -165,11 +163,23 @@ namespace UnityAsset.NET.IO.Reader
 
         public SlicedReaderProvider(IReaderProvider readerProvider, ulong offset, ulong length)
         {
-            BaseReaderProvider = readerProvider;
+            if (offset > long.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(offset));
+            if (length > long.MaxValue - offset)
+                throw new ArgumentOutOfRangeException(nameof(length));
+            BaseReaderProvider = readerProvider ?? throw new ArgumentNullException(nameof(readerProvider));
             Offset = offset;
             Length = length;
         }
 
-        public IReader CreateReader(Endianness endian) => new SlicedReader(BaseReaderProvider, Offset, Length, endian);
+        public IReader CreateReader(Endianness endian = Endianness.BigEndian) => new SlicedReader(BaseReaderProvider, Offset, Length, endian);
+
+        public bool TryGetReadRange(ulong offset, ulong length, out ReaderRange range)
+        {
+            range = default;
+            return offset <= Length && length <= Length - offset &&
+                   BaseReaderProvider is IReaderRangeProvider source &&
+                   source.TryGetReadRange(Offset + offset, length, out range);
+        }
     }
 }

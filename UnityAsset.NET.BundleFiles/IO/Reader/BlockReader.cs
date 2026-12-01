@@ -1,9 +1,9 @@
 using System.Buffers;
 using System.Buffers.Binary;
-using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using UnityAsset.NET.BundleFiles;
-using UnityAsset.NET.FileSystem;
+using UnityAsset.NET.Extensions;
 
 namespace UnityAsset.NET.IO.Reader
 {
@@ -35,47 +35,77 @@ namespace UnityAsset.NET.IO.Reader
         CompressionType CompressionType);
     #endif
 
-    public class BlockReaderProvider : IReaderProvider
+    public class BlockReaderProvider : IReaderProvider, IReaderRangeProvider
     {
-        public readonly BlockInfo[] Blocks;
-        public readonly IVirtualFile File;
-        private readonly UnityCN? _unityCnInfo;
-        private readonly BlockCacheContext _context;
+        public IReadOnlyList<BlockInfo> Blocks { get; }
+        public IReaderProvider Source { get; }
+        public long Length { get; }
+        internal UnityCN? UnityCnInfo { get; }
+        internal BlockCacheContext Context { get; }
 
-        public BlockReaderProvider(StorageBlockInfo[] blocks, IVirtualFile file,
+        public BlockReaderProvider(StorageBlockInfo[] blocks, IReaderProvider source,
             UnityCN? unityCnInfo = null, BlockCacheContext? context = null)
         {
-            Blocks = new BlockInfo[blocks.Length];
+            Source = source;
+            var layout = new BlockInfo[blocks.Length];
             ulong currentOffset = 0;
             ulong uncompressedOffset = 0;
-            for (int i = 0; i < blocks.Length; i++)
+            foreach (var (block, i) in blocks.WithIndex())
             {
-                var block = blocks[i];
+                if (block.CompressedSize > int.MaxValue || block.UncompressedSize > int.MaxValue)
+                    throw new ArgumentOutOfRangeException(nameof(blocks), "A block must fit in a managed byte buffer.");
                 var compressionType = (CompressionType)(block.Flags & StorageBlockFlags.CompressionTypeMask);
-                Blocks[i] = new BlockInfo(
+                layout[i] = new BlockInfo(
                     block.UncompressedSize,
                     block.CompressedSize,
                     currentOffset,
                     uncompressedOffset,
                     compressionType
                 );
-                currentOffset += block.CompressedSize;
-                uncompressedOffset += block.UncompressedSize;
+                currentOffset = checked(currentOffset + block.CompressedSize);
+                uncompressedOffset = checked(uncompressedOffset + block.UncompressedSize);
             }
 
-            File = file;
-            _unityCnInfo = unityCnInfo;
-            _context = context ?? BlockCacheContext.Shared;
+            if (currentOffset > long.MaxValue || uncompressedOffset > long.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(blocks), "The block layout exceeds the addressable file length.");
+            Blocks = Array.AsReadOnly(layout);
+            Length = (long)uncompressedOffset;
+            UnityCnInfo = unityCnInfo;
+            Context = context ?? BlockCacheContext.Shared;
         }
 
         public IReader CreateReader(Endianness endian = Endianness.BigEndian) =>
-            new BlockReader(Blocks, File.Clone(), endian, _unityCnInfo, _context);
+            new BlockReader(this, endian);
+
+        public bool TryGetReadRange(ulong offset, ulong length, out ReaderRange range)
+        {
+            range = default;
+            if (offset > (ulong)Length || length > (ulong)Length - offset)
+                return false;
+            range = new ReaderRange(this, offset, length);
+            return true;
+        }
+
+        /// <summary>Indices of blocks intersecting a valid, nonempty range in this provider's output.</summary>
+        public IEnumerable<int> GetBlockIndices(ulong offset, ulong length)
+        {
+            if (!TryGetReadRange(offset, length, out _) || length == 0)
+                yield break;
+            var index = BlockReader.FindBlockIndex(Blocks, offset);
+            if (index < 0)
+                yield break;
+            var end = offset + length;
+            for (; index < Blocks.Count && Blocks[index].UncompressedOffset < end; index++)
+                if (Blocks[index].UncompressedSize != 0)
+                    yield return index;
+        }
     }
 
     public class BlockReader : IReader
     {
-        public readonly BlockInfo[] Blocks;
-        public readonly IVirtualFile File;
+        public BlockReaderProvider Provider { get; }
+        public IReadOnlyList<BlockInfo> Blocks => Provider.Blocks;
+        private readonly IReader _source;
         private byte[] _buffer = Array.Empty<byte>();
         private ulong _posOffset;
         private ulong _bufferSize;
@@ -87,17 +117,13 @@ namespace UnityAsset.NET.IO.Reader
 
         private readonly BlockCacheContext _context;
 
-        public BlockReader(BlockInfo[] blocks, IVirtualFile file, Endianness endian = Endianness.BigEndian,
-            UnityCN? unityCnInfo = null, BlockCacheContext? context = null)
+        public BlockReader(BlockReaderProvider provider, Endianness endian = Endianness.BigEndian)
         {
-            if (blocks.Length == 0)
-                throw new ArgumentException("A block reader needs at least one block.", nameof(blocks));
-
-            Blocks = blocks;
-            File = file;
-            Length = (long)(blocks[^1].UncompressedOffset + blocks[^1].UncompressedSize);
-            _unityCnInfo = unityCnInfo;
-            _context = context ?? BlockCacheContext.Shared;
+            Provider = provider;
+            _source = provider.Source.CreateReader();
+            Length = provider.Length;
+            _unityCnInfo = provider.UnityCnInfo;
+            _context = provider.Context;
             Endian = endian;
         }
 
@@ -128,10 +154,10 @@ namespace UnityAsset.NET.IO.Reader
 
         #endregion
 
-        public static int FindBlockIndex(BlockInfo[] blocks, ulong position)
+        public static int FindBlockIndex(IReadOnlyList<BlockInfo> blocks, ulong position)
         {
             int low = 0;
-            int high = blocks.Length - 1;
+            int high = blocks.Count - 1;
             int blockIndex = -1;
 
             while (low <= high)
@@ -161,34 +187,28 @@ namespace UnityAsset.NET.IO.Reader
         private byte[] DecompressBlock(int index)
         {
             var block = Blocks[index];
-            File.Position = (long)block.CompressedOffset;
+            _source.Position = (long)block.CompressedOffset;
 
             var compressedBuffer = ArrayPool<byte>.Shared.Rent((int)block.CompressedSize);
             var compressedSpan = compressedBuffer.AsSpan(0, (int)block.CompressedSize);
             try
             {
-                File.ReadExactly(compressedSpan);
-                var uncompressedBuffer = ArrayPool<byte>.Shared.Rent((int)block.UncompressedSize);
+                _source.ReadExactly(compressedSpan);
+                // Readers and ReadSpan callers may retain this array after cache eviction. It must not be returned
+                // to a pool while those references are alive; ordinary managed ownership gives that guarantee.
+                var uncompressedBuffer = new byte[(int)block.UncompressedSize];
                 var uncompressedSpan = uncompressedBuffer.AsSpan(0, (int)block.UncompressedSize);
-                try
+                if (_unityCnInfo != null && (block.CompressionType == CompressionType.Lz4 ||
+                                             block.CompressionType == CompressionType.Lz4HC))
                 {
-                    if (_unityCnInfo != null && (block.CompressionType == CompressionType.Lz4 ||
-                                                 block.CompressionType == CompressionType.Lz4HC))
-                    {
-                        _unityCnInfo.DecryptAndDecompress(compressedSpan, uncompressedSpan, index);
-                    }
-                    else
-                    {
-                        Compression.DecompressToBytes(compressedSpan, uncompressedSpan, block.CompressionType);
-                    }
+                    _unityCnInfo.DecryptAndDecompress(compressedSpan, uncompressedSpan, index);
+                }
+                else
+                {
+                    Compression.DecompressToBytes(compressedSpan, uncompressedSpan, block.CompressionType);
+                }
 
-                    return uncompressedBuffer;
-                }
-                catch
-                {
-                    ArrayPool<byte>.Shared.Return(uncompressedBuffer);
-                    throw;
-                }
+                return uncompressedBuffer;
             }
             finally
             {
@@ -208,7 +228,7 @@ namespace UnityAsset.NET.IO.Reader
                     // means the layout itself is short. Reported as "no data here" with the numbers, not as a bad
                     // argument: `position` is not a parameter the caller passed.
                     throw new EndOfStreamException(
-                        $"Position {position} is not covered by the {Blocks.Length} blocks of this reader " +
+                        $"Position {position} is not covered by the {Blocks.Count} blocks of this reader " +
                         $"(total uncompressed length {Length}).");
                 }
             }
@@ -216,11 +236,11 @@ namespace UnityAsset.NET.IO.Reader
             if (blockIndex != _currentBlockIndex)
             {
                 var block = Blocks[blockIndex];
-                var key = new BlockCacheKey(File, blockIndex);
+                var key = new BlockCacheKey(Provider, blockIndex);
 
                 _buffer = _context.AssetToBlockCache.ContainsKey(key)
                     ? _context.Cache.GetOrCreate(
-                        key: new BlockCacheKey(File, blockIndex),
+                        key: key,
                         factory: () => DecompressBlock(blockIndex),
                         size: block.UncompressedSize
                     )
@@ -502,39 +522,48 @@ namespace UnityAsset.NET.IO.Reader
             #endif
         }
 
-        public string ReadNullTerminatedString()
+        public bool TryReadNullTerminatedString([NotNullWhen(true)] out string? result, int maxlength = int.MaxValue)
         {
             EnsureBlockLoaded(Position);
-
-            var currentBlockRemaining = (int)BufferRemaining;
-            var span = _buffer.AsSpan((int)BufferPos, currentBlockRemaining);
-
-            int nullIndex = span.IndexOf((byte)0);
-
-            if (nullIndex >= 0)
-            {
-                string result = Encoding.UTF8.GetString(span.Slice(0, nullIndex));
-                var advance = nullIndex + 1;
-                Position += advance;
-                return result;
-            }
-
+            
+            result = null;
+            
             using var ms = new MemoryStream();
-            while (true)
+            int scanned = 0;
+
+            while (scanned < maxlength)
             {
-                if (BufferPos >= _bufferSize)
+                int scanLen = Math.Min(maxlength - scanned, (int)BufferRemaining);
+            
+                if (scanLen == 0)
+                    return false;
+            
+                var span = _buffer.AsSpan((int)BufferPos, scanLen);
+                int nullIndex = span.IndexOf((byte)0);
+            
+                if (nullIndex >= 0)
                 {
-                    EnsureBlockLoaded(Position);
+                    if (ms.Length == 0)
+                    {
+                        result = Encoding.UTF8.GetString(span.Slice(0, nullIndex));
+                        Position += (uint)(nullIndex + 1);
+                        return true;
+                    }
+                    ms.Write(span.Slice(0, nullIndex));
+                    Position += (uint)(nullIndex + 1);
+                    result = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+                    return true;
                 }
-
-                byte b = _buffer[BufferPos];
-                Position++;
-                if (b == 0)
-                    break;
-                ms.WriteByte(b);
+            
+                ms.Write(span);
+                Position += (uint)scanLen;
+                scanned += scanLen;
+            
+                if (BufferRemaining == 0)
+                    EnsureBlockLoaded(Position);
             }
-
-            return Encoding.UTF8.GetString(ms.ToArray());
+        
+            return false;
         }
 
         #endregion

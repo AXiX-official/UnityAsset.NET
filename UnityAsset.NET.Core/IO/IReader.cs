@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -54,9 +55,14 @@ namespace UnityAsset.NET.IO
 
         public void ReadExactly(Span<byte> buffer)
         {
-            var bytesRead = Read(buffer, 0, buffer.Length);
-            if (bytesRead != buffer.Length)
-                throw new EndOfStreamException();
+            var total = 0;
+            while (total < buffer.Length)
+            {
+                var read = Read(buffer, total, buffer.Length - total);
+                if (read == 0)
+                    throw new EndOfStreamException();
+                total += read;
+            }
         }
 
         public bool ReadBoolean() => ReadByte() != 0;
@@ -70,7 +76,11 @@ namespace UnityAsset.NET.IO
         public ulong ReadUInt64();
         public float ReadSingle();
         public double ReadDouble();
-        public string ReadNullTerminatedString();
+        
+        /// <summary>
+        /// Reads a null-terminated UTF-8 string from the current position. If the string is longer than <paramref name="maxlength"/>, it will be truncated.
+        /// </summary>
+        public bool TryReadNullTerminatedString([NotNullWhen(true)] out string? result, int maxlength = int.MaxValue);
 
         /// <summary>
         /// Reads a UTF-8 string whose byte count is stored in a four-byte prefix, then aligns to four.
@@ -289,7 +299,7 @@ namespace UnityAsset.NET.IO
         {
             if (offset < 0 || offset > length)
                 throw new ArgumentOutOfRangeException(offsetName);
-            if (count < 0 || offset + count > length)
+            if (count < 0 || count > length - offset)
                 throw new ArgumentOutOfRangeException(countName);
         }
     }

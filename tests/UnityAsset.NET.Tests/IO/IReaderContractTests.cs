@@ -4,16 +4,6 @@ using Xunit;
 
 namespace UnityAsset.NET.Tests;
 
-/// <summary>
-/// The parts of the <see cref="IReader"/> contract that the cross-implementation matrices do not cover.
-/// <para>
-/// <c>ReadContractTests</c> owns the <c>Read</c> family and <c>TypedReadContractTests</c> owns the fixed-width readers,
-/// both across every implementation. What is left here is the surface they do not reach: the string members, the
-/// collection members, <c>Seek</c> origins, and the single-reader details of <c>Align</c> at the end of the data.
-/// Keeping the duplicated cases here would have meant two places to update for one behaviour, and the duplicate would
-/// have been the less thorough of the two.
-/// </para>
-/// </summary>
 public sealed class IReaderContractTests
 {
     // ---------------------------------------------------------------------------------------------------------------
@@ -24,12 +14,11 @@ public sealed class IReaderContractTests
     public void ReadSizedString_ReadsTheDeclaredByteCountAndThenAligns()
     {
         // length = 3, then "abc", then one pad byte so the next field starts on a 4-byte boundary.
-        var reader = (IReader)new MemoryReader(new byte[]
-        {
+        var reader = (IReader)new MemoryReader( [
             0x03, 0x00, 0x00, 0x00,
             (byte)'a', (byte)'b', (byte)'c', 0x00,
-            (byte)0xAA, 0x00, 0x00, 0x00
-        })
+            0xAA, 0x00, 0x00, 0x00
+        ])
         { Endian = Endianness.LittleEndian };
 
         Assert.Equal("abc", reader.ReadSizedString());
@@ -41,20 +30,10 @@ public sealed class IReaderContractTests
     [Fact]
     public void ReadSizedString_InvalidLength_Throws()
     {
-        var reader = (IReader)new MemoryReader(new byte[] { 0xFF, 0x00, 0x00, 0x00, 0x01, 0x02 })
+        var reader = (IReader)new MemoryReader([ 0xFF, 0x00, 0x00, 0x00, 0x01, 0x02 ])
             { Endian = Endianness.LittleEndian };
 
-        Assert.Throws<EndOfStreamException>(() => reader.ReadSizedString());
-    }
-
-    [Fact]
-    public void ReadNullTerminatedString_StopsAtTheTerminatorAndConsumesIt()
-    {
-        var reader = new MemoryReader(new byte[] { (byte)'a', (byte)'b', 0x00, (byte)'z' });
-
-        Assert.Equal("ab", reader.ReadNullTerminatedString());
-        Assert.Equal(3, reader.Position);
-        Assert.Equal((byte)'z', reader.ReadByte());
+        Assert.Throws<EndOfStreamException>(reader.ReadSizedString);
     }
 
     // A missing terminator is covered across all implementations in ReadStringContractTests, where the contract that is
@@ -67,7 +46,7 @@ public sealed class IReaderContractTests
     [Fact]
     public void ReadArray_ConsumesTheCountPrefixAndEveryElement()
     {
-        var reader = (IReader)new MemoryReader(new byte[] { 0x03, 0x00, 0x00, 0x00, 0x0A, 0x0B, 0x0C })
+        var reader = (IReader)new MemoryReader([ 0x03, 0x00, 0x00, 0x00, 0x0A, 0x0B, 0x0C ])
             { Endian = Endianness.LittleEndian };
 
         var values = reader.ReadArray(r => r.ReadByte());
@@ -79,7 +58,7 @@ public sealed class IReaderContractTests
     [Fact]
     public void ReadFixedArray_DoesNotConsumeACountPrefix()
     {
-        var reader = (IReader)new MemoryReader(new byte[] { 0x0A, 0x0B, 0x0C });
+        var reader = (IReader)new MemoryReader([ 0x0A, 0x0B, 0x0C ]);
         var values = new byte[3];
 
         reader.ReadFixedArray(values, r => r.ReadByte());
@@ -92,12 +71,11 @@ public sealed class IReaderContractTests
     public void ReadArrayWithAlign_AlignsAfterEveryElementWhenAsked()
     {
         // Two one-byte elements, each followed by three pad bytes.
-        var reader = (IReader)new MemoryReader(new byte[]
-        {
+        var reader = (IReader)new MemoryReader([
             0x02, 0x00, 0x00, 0x00,
             0x0A, 0x00, 0x00, 0x00,
             0x0B, 0x00, 0x00, 0x00
-        })
+        ])
         { Endian = Endianness.LittleEndian };
 
         var values = reader.ReadArrayWithAlign(r => r.ReadByte(), requiresAlign: true);
@@ -109,7 +87,7 @@ public sealed class IReaderContractTests
     [Fact]
     public void ReadList_ConsumesTheCountPrefixAndEveryElement()
     {
-        var reader = (IReader)new MemoryReader(new byte[] { 0x02, 0x00, 0x00, 0x00, 0x0A, 0x0B })
+        var reader = (IReader)new MemoryReader([ 0x02, 0x00, 0x00, 0x00, 0x0A, 0x0B ])
             { Endian = Endianness.LittleEndian };
 
         var values = reader.ReadList(r => r.ReadByte());
@@ -123,7 +101,7 @@ public sealed class IReaderContractTests
     {
         // The count is read from the file, so a negative one is a damaged file rather than a caller mistake; it has to be
         // refused instead of reaching `new List<T>(-1)`, which would throw something far less informative.
-        var reader = (IReader)new MemoryReader(new byte[] { 0xFE, 0xFF, 0xFF, 0xFF, 0x0A })
+        var reader = (IReader)new MemoryReader([ 0xFE, 0xFF, 0xFF, 0xFF, 0x0A ])
             { Endian = Endianness.LittleEndian };
 
         var exception = Assert.Throws<ArgumentOutOfRangeException>(() => reader.ReadList(r => r.ReadByte()));
@@ -137,11 +115,10 @@ public sealed class IReaderContractTests
         // A one-byte key, then padding up to the 4-byte boundary, then the value. `keyRequiresAlign` moves the cursor
         // before the value is read, so the fixture has to leave room for the jump — a four-byte buffer would put the
         // value past the end.
-        var reader = (IReader)new MemoryReader(new byte[]
-        {
+        var reader = (IReader)new MemoryReader([
             0x0A, 0x00, 0x00, 0x00,
             0x0B, 0x00, 0x00, 0x00
-        })
+        ])
         { Endian = Endianness.LittleEndian };
 
         var (key, value) = reader.ReadPairWithAlign(
@@ -159,7 +136,7 @@ public sealed class IReaderContractTests
     [Fact]
     public void ReadListWithZeroCount_ReturnsAnEmptyList()
     {
-        var reader = (IReader)new MemoryReader(new byte[] { 0x00, 0x00, 0x00, 0x00, 0xAA })
+        var reader = (IReader)new MemoryReader([ 0x00, 0x00, 0x00, 0x00, 0xAA ])
             { Endian = Endianness.LittleEndian };
 
         var values = reader.ReadList(r => r.ReadByte());
@@ -177,7 +154,7 @@ public sealed class IReaderContractTests
     {
         // The bound is a necessary condition, not a conservative one: three one-byte elements in three remaining bytes are
         // legal, so an off-by-one here would refuse valid assets rather than damaged ones.
-        var reader = (IReader)new MemoryReader(new byte[] { 0x03, 0x00, 0x00, 0x00, 0x0A, 0x0B, 0x0C })
+        var reader = (IReader)new MemoryReader([ 0x03, 0x00, 0x00, 0x00, 0x0A, 0x0B, 0x0C ])
             { Endian = Endianness.LittleEndian };
 
         var values = reader.ReadArray(r => r.ReadByte());
@@ -192,7 +169,7 @@ public sealed class IReaderContractTests
         // A count of 4096 with three bytes of payload. Refusing it before the allocation keeps the reader just past the
         // count, which is where a reader that ran out of bytes would have stopped — so a caller can still say which field
         // failed.
-        var reader = (IReader)new MemoryReader(new byte[] { 0x00, 0x10, 0x00, 0x00, 0x0A, 0x0B, 0x0C })
+        var reader = (IReader)new MemoryReader([ 0x00, 0x10, 0x00, 0x00, 0x0A, 0x0B, 0x0C ])
             { Endian = Endianness.LittleEndian };
 
         var exception = Assert.Throws<EndOfStreamException>(() => reader.ReadArray(r => r.ReadByte()));
@@ -206,7 +183,7 @@ public sealed class IReaderContractTests
     {
         // Two int32 elements need eight bytes and five are left. The exact bound refuses it, which is also what keeps
         // `count * elementSize` from wrapping on a count that a damaged file claims.
-        var reader = (IReader)new MemoryReader(new byte[] { 0xAA, 0x00, 0x00, 0x00, 0x0A })
+        var reader = (IReader)new MemoryReader([ 0xAA, 0x00, 0x00, 0x00, 0x0A ])
             { Endian = Endianness.LittleEndian };
 
         var exception = Assert.Throws<EndOfStreamException>(() => reader.ReadArrayBlock<int>(2));
@@ -219,7 +196,7 @@ public sealed class IReaderContractTests
     public void ReadSizedStringArray_CountLargerThanWhatIsLeft_Throws()
     {
         // Every element carries at least its four-byte length prefix, so ten of them cannot fit in three bytes.
-        var reader = (IReader)new MemoryReader(new byte[] { 0x0A, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03 })
+        var reader = (IReader)new MemoryReader([ 0x0A, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03 ])
             { Endian = Endianness.LittleEndian };
 
         var exception = Assert.Throws<EndOfStreamException>(() =>

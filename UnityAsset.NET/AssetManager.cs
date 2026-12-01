@@ -183,11 +183,8 @@ public class AssetManager : IUnitySession, IDisposable
                             bundleFile.ParseFilesWithTypeConversion(SharedSubTrees);
                             foreach (var fw in bundleFile.Files)
                             {
-                                if (fw.File is SerializedFile parsedFile &&
-                                    parsedFile.ReaderProvider is SlicedReaderProvider { BaseReaderProvider: BlockReaderProvider blockProvider } slicedProvider)
-                                {
-                                    RegisterAssetToBlockMap(slicedProvider, blockProvider, parsedFile);
-                                }
+                                if (fw.File is SerializedFile parsedFile)
+                                    RegisterAssetToBlockMap(parsedFile);
 
                                 fileWrappers.Add((fw.Info.Path, fw.File));
                             }
@@ -612,57 +609,46 @@ public class AssetManager : IUnitySession, IDisposable
     internal static void OnAssetParsed(BlockCacheContext blockCache, Asset asset)
     {
         var sf = asset.SourceFile;
-        if (sf.ReaderProvider is SlicedReaderProvider srp)
-        {
-            if (srp.BaseReaderProvider is BlockReaderProvider brp)
-            {
-                var offset = srp.Offset;
-                var blocks = brp.Blocks;
-                var pos = offset + sf.Header.DataOffset + asset.Info.ByteOffset;
-                var index = BlockReader.FindBlockIndex(blocks, pos);
-                // -1 means the asset starts outside every block, which a malformed or truncated file can produce.
-                // Without this the loop below indexes blocks[-1] and reports an IndexOutOfRangeException that says
-                // nothing about which asset or position was wrong.
-                if (index < 0)
-                    return;
-                while (index < blocks.Length && pos + asset.Info.ByteSize > blocks[index].UncompressedOffset)
-                {
-                    var key = new BlockCacheKey(brp.File, index);
-                    var size = blocks[index].UncompressedSize;
-                    var newStats = blockCache.AssetToBlockCache.AddOrUpdate(key,
-                        addValue: (-1, 1, 0),
-                        updateValueFactory: (_, existing) =>
-                            (existing.parsed + 1, existing.total, size));
-                    if (newStats.parsed == newStats.total)
-                    {
-                        blockCache.Cache.Remove(key);
-                    }
+        if (!TryGetBlockRange(sf, asset.Info, out var range) || range.Source is not BlockReaderProvider provider)
+            return;
 
-                    index++;
-                }
+        foreach (var index in provider.GetBlockIndices(range.Offset, range.Length))
+        {
+            var key = new BlockCacheKey(provider, index);
+            while (blockCache.AssetToBlockCache.TryGetValue(key, out var existing))
+            {
+                var updated = (existing.parsed + 1, existing.total, existing.size);
+                if (!blockCache.AssetToBlockCache.TryUpdate(key, updated, existing))
+                    continue;
+                if (updated.Item1 == updated.total)
+                    blockCache.Cache.Remove(key);
+                break;
             }
         }
     }
 
-    internal void RegisterAssetToBlockMap(SlicedReaderProvider srp, BlockReaderProvider brp, SerializedFile sf)
+    private static bool TryGetBlockRange(SerializedFile file, AssetFileInfo asset, out ReaderRange range)
+    {
+        range = default;
+        if (asset.ByteOffset > ulong.MaxValue - file.Header.DataOffset)
+            return false;
+        return file.ReaderProvider is IReaderRangeProvider source &&
+               source.TryGetReadRange(file.Header.DataOffset + asset.ByteOffset, asset.ByteSize, out range);
+    }
+
+    internal void RegisterAssetToBlockMap(SerializedFile sf)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
 
-        var offset = srp.Offset;
-        var blocks = brp.Blocks;
         foreach (var info in sf.Metadata.AssetInfos)
         {
-            var pos = offset + sf.Header.DataOffset + info.ByteOffset;
-            var index = BlockReader.FindBlockIndex(blocks, pos);
-            // See OnAssetParsed: a -1 lookup has to be skipped, not dereferenced.
-            if (index < 0)
+            if (!TryGetBlockRange(sf, info, out var range) || range.Source is not BlockReaderProvider provider)
                 continue;
-            while (index < blocks.Length && pos + info.ByteSize > blocks[index].UncompressedOffset)
+            foreach (var index in provider.GetBlockIndices(range.Offset, range.Length))
             {
-                var block = blocks[index];
-                var key = new BlockCacheKey(brp.File, index);
+                var block = provider.Blocks[index];
+                var key = new BlockCacheKey(provider, index);
                 var size = block.UncompressedSize;
-                index++;
                 if (block.CompressionType == CompressionType.None)
                     continue;
                 _blockCache.AssetToBlockCache.AddOrUpdate(key,

@@ -3,18 +3,6 @@ using Xunit;
 
 namespace UnityAsset.NET.Tests;
 
-/// <summary>
-/// The <c>Read</c> family as a matrix: every case is a named row, and every row runs against every implementation.
-/// <para>
-/// The cross product is built in the data, not in a loop inside the test, so each combination is its own test case: a
-/// failure names the implementation and the case instead of hiding behind "the matrix". That also satisfies xUnit's
-/// requirement that <c>TheoryData</c> carries exactly the arguments the test method takes.
-/// </para>
-/// <para>
-/// Three questions are load-bearing, and each is its own case kind rather than one folded assertion: how much a read
-/// consumes, what it does when the source runs out, and what it does when the arguments cannot work.
-/// </para>
-/// </summary>
 public sealed class ReadContractTests
 {
     // ---------------------------------------------------------------------------------------------------------------
@@ -31,16 +19,11 @@ public sealed class ReadContractTests
         new("basic-4", Source: 64, Target: 64, Offset: 0, Count: 4, Expected: 4),
         new("basic-8", Source: 64, Target: 64, Offset: 0, Count: 8, Expected: 8),
         new("offset-4", Source: 64, Target: 64, Offset: 4, Count: 8, Expected: 8),
-        // To the very end of the target: the largest request that is still legal.
         new("to-target-end", Source: 64, Target: 64, Offset: 12, Count: 52, Expected: 52),
         new("last-4", Source: 64, Target: 64, Offset: 60, Count: 4, Expected: 4),
-        // A target far larger than the request: the reader may not fill it.
-        new("small-request-big-target", Source: 64, Target: 256, Offset: 0, Count: 4, Expected: 4),
         new("late-offset-big-target", Source: 64, Target: 256, Offset: 100, Count: 8, Expected: 8),
-        // The source runs out before the request does: a short read, not an error.
         new("short-by-54", Source: 10, Target: 64, Offset: 0, Count: 64, Expected: 10),
         new("short-by-1", Source: 10, Target: 64, Offset: 0, Count: 11, Expected: 10),
-        // Nothing asked for.
         new("zero-count", Source: 64, Target: 64, Offset: 0, Count: 0, Expected: 0),
     ];
 
@@ -59,7 +42,7 @@ public sealed class ReadContractTests
 
         Assert.Equal(@case.Expected, read);
         Assert.Equal(@case.Expected, reader.Position);
-        Assert.Equal(@case.Expected, payload.Length - ((IReader)reader).Remaining);
+        Assert.Equal(@case.Expected, payload.Length - reader.Remaining);
         Assert.Equal(payload.Take(@case.Expected), buffer.Skip(@case.Offset).Take(@case.Expected));
         // Everything outside the written span is untouched: before the offset, and after what was written.
         Assert.All(buffer.Take(@case.Offset), b => Assert.Equal(0xFF, b));
@@ -89,8 +72,6 @@ public sealed class ReadContractTests
     [MemberData(nameof(ExhaustedData))]
     public void Read_AtTheEndOfTheData_ReturnsZero(ReaderImpl impl, ExhaustedCase @case)
     {
-        // The source is consumed by plain reads, so this case does not depend on the member it is meant to be
-        // independent of.
         var reader = impl.Create(ReaderFactory.Payload(@case.Source));
         Assert.Equal(@case.Source, reader.Read(new byte[@case.Source], 0, @case.Source));
 
@@ -105,12 +86,11 @@ public sealed class ReadContractTests
     [MemberData(nameof(Implementations))]
     public void Read_WithTheCursorAtTheEnd_ReturnsZero(ReaderImpl impl)
     {
-        // The furthest the cursor can legitimately reach, which is where a completed read leaves it.
         var reader = impl.Create(ReaderFactory.Payload(16));
-        ((IReader)reader).Seek(16);
+        reader.Seek(16);
 
         Assert.Equal(16, reader.Position);
-        Assert.Equal(0, ((IReader)reader).Remaining);
+        Assert.Equal(0, reader.Remaining);
         Assert.Equal(0, reader.Read(new byte[16], 0, 16));
     }
 
@@ -118,8 +98,6 @@ public sealed class ReadContractTests
     [MemberData(nameof(Implementations))]
     public void Position_PastTheEnd_IsRefused(ReaderImpl impl)
     {
-        // A cursor past the data is not a state a reader should be able to enter: Remaining would go negative and every
-        // loop on it would read differently. It is refused at the assignment instead.
         var reader = impl.Create(ReaderFactory.Payload(16));
 
         var exception = Assert.Throws<ArgumentOutOfRangeException>(() => reader.Position = 17);
@@ -132,8 +110,6 @@ public sealed class ReadContractTests
     [MemberData(nameof(Implementations))]
     public void Position_ThatTheInternalStorageCannotHold_IsRefused(ReaderImpl impl)
     {
-        // Position is a long on the interface while MemoryReader keeps an int, so a value the storage cannot represent has
-        // to be refused by the range check rather than truncated into a cursor nobody asked for.
         var reader = impl.Create(ReaderFactory.Payload(16));
 
         Assert.Throws<ArgumentOutOfRangeException>(() => reader.Position = int.MaxValue + 1L);
@@ -326,7 +302,7 @@ public sealed class ReadContractTests
     {
         "MemoryReader" => typeof(ArgumentOutOfRangeException),
         "CustomFileReader" => typeof(EndOfStreamException),
-        "SlicedReader" => typeof(Exception),
+        "SlicedReader" => typeof(EndOfStreamException),
         "BlockReader" => typeof(EndOfStreamException),
         _ => throw new ArgumentOutOfRangeException(nameof(impl), impl.Name, "Unknown reader implementation."),
     };

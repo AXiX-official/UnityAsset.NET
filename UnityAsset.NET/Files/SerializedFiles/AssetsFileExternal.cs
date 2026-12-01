@@ -26,10 +26,12 @@ public class AssetsFileExternal
 
     public static AssetsFileExternal Parse(IReader reader)
     {
-        var virtualAssetPathName = reader.ReadNullTerminatedString();
+        if (!reader.TryReadNullTerminatedString(out var virtualAssetPathName))
+            throw new InvalidDataException("Failed to read virtual asset path name.");
         var guid = new GUID128(reader);
         var type = (AssetsFileExternalType)reader.ReadInt32();
-        var pathName = reader.ReadNullTerminatedString();
+        if (!reader.TryReadNullTerminatedString(out var pathName))
+            throw new InvalidDataException("Failed to read path name.");
         var originalPathName = pathName;
         
         // workaround from https://github.com/nesrak1/AssetsTools.NET/blob/main/AssetTools.NET/Standard/AssetsFileFormat/AssetsFileExternal.cs#L51

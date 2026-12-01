@@ -108,8 +108,7 @@ namespace UnityAsset.NET.BundleFiles
         public BundleFile(IVirtualFileInfo fileInfo, string? key = null, string? defaultUnityVersion = null,
             BlockCacheContext? blockCache = null)
         {
-            var cfrProvider = new CustomFileReaderProvider(fileInfo);
-            var reader = cfrProvider.CreateReader();
+            var reader = fileInfo.CreateReader();
             UnityCnKey = key;
             BlockCache = blockCache ?? BlockCacheContext.Shared;
             Header = Header.Parse(reader);
@@ -125,7 +124,7 @@ namespace UnityAsset.NET.BundleFiles
             AlignAfterHeader(reader, Header);
             DataInfo = ParseDataInfo(reader, Header);
 
-            var blockReaderProvider = new BlockReaderProvider(DataInfo.BlocksInfo, new SliceFile(fileInfo.GetFile(),
+            var blockReaderProvider = new BlockReaderProvider(DataInfo.BlocksInfo, new SlicedReaderProvider(fileInfo,
                 (ulong)reader.Position,
                 (ulong)(reader.Length - reader.Position)), UnityCnInfo, BlockCache);
             Files = new List<FileWrapper>();

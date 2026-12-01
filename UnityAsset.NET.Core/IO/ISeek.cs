@@ -16,7 +16,7 @@
                 }
                 case SeekOrigin.Current:
                 {
-                    Position += offset;
+                    Position = checked(Position + offset);
                     break;
                 }
                 case SeekOrigin.End:
@@ -25,14 +25,18 @@
                     Position = Length + offset;
                     break;
                 }
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(origin));
             }
         }
 
         public void Align(uint alignment)
         {
+            if (alignment == 0)
+                throw new ArgumentOutOfRangeException(nameof(alignment));
             var offset = Position % alignment;
             if (offset != 0)
-                Seek(alignment - offset, SeekOrigin.Current);
+                Position += Math.Min(alignment - offset, Length - Position);
         }
     }
 }

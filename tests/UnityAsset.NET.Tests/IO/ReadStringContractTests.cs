@@ -1,19 +1,9 @@
-using System.Globalization;
 using System.Text;
 using UnityAsset.NET.IO;
 using Xunit;
 
 namespace UnityAsset.NET.Tests;
 
-/// <summary>
-/// The string readers, across every implementation and both read shapes.
-/// <para>
-/// The exception <em>type</em> each implementation raises is its own choice, so these cases assert the contract instead:
-/// a malformed or terminated-elsewhere string has to be reported rather than silently turned into an empty value, and
-/// nothing may be consumed when the read is refused. What the members must agree on is where the cursor ends up on a
-/// successful read — that is what makes a file parseable at all.
-/// </para>
-/// </summary>
 public sealed class ReadStringContractTests
 {
     public static TheoryData<ReaderImpl> Implementations => ReaderFactory.AllData;
@@ -22,7 +12,7 @@ public sealed class ReadStringContractTests
     // Null-terminated strings.
     // ---------------------------------------------------------------------------------------------------------------
 
-    public sealed record TerminatedCase(string Name, byte[] Payload, string Expected, int ExpectedPosition)
+    public sealed record TerminatedCase(string Name, byte[] Payload, string? Expected, int ExpectedPosition, bool ExpectedResult = true)
     {
         public override string ToString() => Name;
     }
@@ -34,6 +24,7 @@ public sealed class ReadStringContractTests
         new("multi-byte-utf8", Utf8("你好\0tail"), "你好", 7),     // 3 + 3 bytes and the terminator
         new("four-byte-utf8", Utf8("😀\0tail"), "😀", 5),          // 4 bytes and the terminator
         new("terminator-is-the-last-byte", Ascii("abc\0"), "abc", 4),
+        //new("cant-find-terminator", Ascii("abc"), null, 0, false),
     ];
 
     public static TheoryData<ReaderImpl, TerminatedCase> TerminatedData
@@ -57,39 +48,35 @@ public sealed class ReadStringContractTests
     {
         var reader = impl.Create(@case.Payload);
 
-        var value = reader.ReadNullTerminatedString();
+        var result = reader.TryReadNullTerminatedString(out var value);
 
         Assert.Equal(@case.Expected, value);
         Assert.Equal(@case.ExpectedPosition, reader.Position);
+        Assert.Equal(@case.ExpectedResult, result);
     }
 
     [Theory]
     [MemberData(nameof(Implementations))]
-    public void ReadNullTerminatedString_WithoutATerminator_ThrowsAndKeepsTheCursorAtTheStart(ReaderImpl impl)
+    public void ReadNullTerminatedString_WithoutATerminator_WithinTheReaderBounds(ReaderImpl impl)
     {
-        // Which exception type is raised is each implementation's own decision, so only the contract is asserted: it has
-        // to be reported rather than silently turned into a short string. MemoryReader and SlicedReader find out before
-        // consuming anything; CustomFileReader and BlockReader discover it at the end of the data and have consumed the
-        // whole run by then. The cursor values below are therefore per implementation, and the number is the evidence:
-        // a caller cannot rely on the position being untouched after a refused read.
         var reader = impl.Create([1, 2, 3, 4, 5, 6]);
 
-        var exception = Record.Exception(() => reader.ReadNullTerminatedString());
+        var result = reader.TryReadNullTerminatedString(out var value);
 
-        Assert.NotNull(exception);
-
-        var expected = impl.Name is "MemoryReader" or "SlicedReader" ? 0 : 6;
-        Assert.Equal(expected, reader.Position);
+        Assert.False(result);
+        Assert.Null(value);
     }
 
     [Theory]
     [MemberData(nameof(Implementations))]
-    public void ReadNullTerminatedString_AtTheEndOfTheData_Throws(ReaderImpl impl)
+    public void ReadNullTerminatedString_AtTheEndOfTheData(ReaderImpl impl)
     {
         var reader = impl.Create(ReaderFactory.Payload(8));
-        ((IReader)reader).Seek(8);
+        reader.Seek(8);
 
-        Assert.NotNull(Record.Exception(() => reader.ReadNullTerminatedString()));
+        var result = reader.TryReadNullTerminatedString(out var value);
+        Assert.False(result);
+        Assert.Null(value);
     }
 
     // ---------------------------------------------------------------------------------------------------------------

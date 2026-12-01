@@ -8,7 +8,7 @@ namespace UnityAsset.NET.BundleFiles
 {
     public sealed unsafe class UnityCN
     {
-        private const string Signature = "#$unity3dchina!@";
+        public static string Signature = "#$unity3dchina!@";
 
         private ICryptoTransform _encryptor;
         public string Key;
