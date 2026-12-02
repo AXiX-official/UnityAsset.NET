@@ -56,9 +56,7 @@ public class DirectFileSystem : IFileSystem
         try
         {
             ThrowIfDisposed();
-            var added = AddFiles(paths, null);
-            LoadedFiles.AddRange(added);
-            return added;
+            return AddFiles(paths, null);
         }
         finally { _operations.Release(); }
     }
@@ -81,6 +79,34 @@ public class DirectFileSystem : IFileSystem
             }
         }
         return added;
+    }
+    
+    public IReadOnlyList<IVirtualFileInfo> LoadRelated(IVirtualFileInfo anchor, string fileName)
+    {
+        var directory = Path.GetDirectoryName(anchor.Path);
+        if (string.IsNullOrEmpty(directory))
+            return [];
+
+        try
+        {
+            var beside = Path.Combine(directory, fileName);
+            string? found = File.Exists(beside) ? beside : null;
+
+            found ??= Directory.GetFiles(directory, fileName, SearchOption.AllDirectories)
+                .OrderBy(path => path, StringComparer.Ordinal)
+                .FirstOrDefault();
+
+            if (found is null)
+                return [];
+
+            return LoadFile([found]);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            OnError?.Invoke(anchor.Path, exception,
+                $"Fail to look for {fileName} beside {anchor.Path}: {exception.Message}");
+            return [];
+        }
     }
 
     public void Clear()

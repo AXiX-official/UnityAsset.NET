@@ -110,6 +110,41 @@ public sealed class ZipFileSystem : IFileSystem
         }
         finally { _operations.Release(); }
     }
+    
+    public IReadOnlyList<IVirtualFileInfo> LoadRelated(IVirtualFileInfo anchor, string fileName)
+    {
+        var separator = anchor.Path.IndexOf(ArchiveSeparator, StringComparison.Ordinal);
+        if (separator < 0)
+            return _source.LoadRelated(anchor, fileName);
+
+        _operations.Wait();
+        try
+        {
+            ThrowIfDisposed();
+
+            var archivePath = anchor.Path[..separator];
+            var entryDirectory = anchor.Path[(separator + ArchiveSeparator.Length)..];
+            var cut = entryDirectory.LastIndexOf('/');
+            var entryPath = cut < 0 ? fileName : entryDirectory[..(cut + 1)] + fileName;
+
+            using var archive = ZipFile.OpenRead(archivePath);
+            var entry = archive.GetEntry(entryPath);
+            if (entry is null || IsDirectory(entry))
+                return [];
+
+            var loaded = new List<IVirtualFileInfo>();
+            AddEntry(archivePath, entry, archive.Entries.IndexOf(entry), loaded);
+            LoadedFiles.AddRange(loaded);
+            return loaded;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException and not ObjectDisposedException)
+        {
+            OnError?.Invoke(anchor.Path, exception,
+                $"Fail to look for {fileName} beside {anchor.Path}: {exception.Message}");
+            return [];
+        }
+        finally { _operations.Release(); }
+    }
 
     public void Clear()
     {

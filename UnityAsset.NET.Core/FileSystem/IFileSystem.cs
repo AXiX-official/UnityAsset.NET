@@ -1,4 +1,4 @@
-﻿namespace UnityAsset.NET.FileSystem
+namespace UnityAsset.NET.FileSystem
 {
     public interface IFileSystem : IDisposable
     {
@@ -15,5 +15,7 @@
         void IDisposable.Dispose() => Clear();
         
         public List<IVirtualFileInfo> LoadFile(List<string> paths);
+
+        public IReadOnlyList<IVirtualFileInfo> LoadRelated(IVirtualFileInfo anchor, string fileName);
     }
 }

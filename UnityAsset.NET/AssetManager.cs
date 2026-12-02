@@ -9,7 +9,6 @@ using UnityAsset.NET.Files;
 using UnityAsset.NET.Files.SerializedFiles;
 using UnityAsset.NET.FileSystem;
 using UnityAsset.NET.FileSystem.DirectFileSystem;
-using UnityAsset.NET.FileSystem.ZipFileSystem;
 using UnityAsset.NET.IO;
 using UnityAsset.NET.IO.Reader;
 using UnityAsset.NET.Types;
@@ -129,7 +128,6 @@ public class AssetManager : IUnitySession, IDisposable
             var toLoadFilesHash = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
             foreach (var f in files)
                 toLoadFilesHash.TryAdd(f.Name, 0);
-            var nonexistentFiles = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
             
             var workQueue = new ConcurrentQueue<IVirtualFileInfo>(files);
             var pending = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
@@ -199,25 +197,9 @@ public class AssetManager : IUnitySession, IDisposable
                             {
                                 var sharedFileName = sharedFile.FileName;
                                 if (!toLoadFilesHash.TryAdd(sharedFileName, 0)) continue;
-                                var sharedFilePath = Path.Combine(Path.GetDirectoryName(file.Path)!, sharedFileName);
-                                if (nonexistentFiles.ContainsKey(sharedFilePath)) continue;
-                                if (!File.Exists(sharedFilePath))
-                                {
-                                    var findFiles = Directory.GetFiles(Path.GetDirectoryName(file.Path)!, sharedFileName, SearchOption.AllDirectories);
-                                    if (findFiles.Length == 0)
-                                    {
-                                        nonexistentFiles.TryAdd(sharedFilePath, 0);
-                                        continue;
-                                    }
-                                    sharedFilePath = findFiles[0];
-                                }
-
-                                var loaded = _fileSystem.LoadFile([sharedFilePath]);
-                                foreach (var path in loaded)
-                                {
-                                    EnqueueIfNew(path.Path, path);
-                                    toLoadFilesHash.TryAdd(path.Path, 0);
-                                }
+                                
+                                foreach (var related in _fileSystem.LoadRelated(file, sharedFileName))
+                                    EnqueueIfNew(related.Path, related);
                             }
                             fileWrappers.Add((file.Name, serializedFile));
                             VirtualFileToFileMap[file] = serializedFile;
@@ -444,8 +426,7 @@ public class AssetManager : IUnitySession, IDisposable
     public Task LoadDirectoryAsync(string directoryPath, bool ignoreDuplicatedFiles = false, IProgress<LoadProgress>? progress = null)
         => RunExclusiveAsync(async () =>
         {
-            var filePaths = Directory.GetFiles(directoryPath, "*", SearchOption.AllDirectories);
-            var virtualFiles = await _fileSystem.LoadAsync(filePaths.ToList(), progress);
+            var virtualFiles = await _fileSystem.LoadDirectoryAsync(directoryPath, progress);
 
             await LoadCoreAsync(virtualFiles, ignoreDuplicatedFiles, progress);
         });
@@ -534,47 +515,31 @@ public class AssetManager : IUnitySession, IDisposable
         BuildUnityTypes();
     }
 
-    private void LoadResourceFile(List<string> paths)
-    {
-        var loadedFiles = _fileSystem.LoadFile(paths);
-        foreach (var file in loadedFiles)
-        {
-            LoadedFiles.TryAdd(file.Name, new CustomFileReaderProvider(file));
-        }
-    }
-
     public byte[]? LoadStreamingData(StreamingInfo streamingInfo, IVirtualFileInfo? src)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
 
-        var path = streamingInfo.path.Split('/')[^1];
+        // `StreamingInfo.path` is a path inside the Unity build (`archive:/CAB-x/CAB-x.resS`);
+        var name = streamingInfo.path.Split('/')[^1];
 
-        if (!LoadedFiles.ContainsKey(path) && src is not null)
+        if (!LoadedFiles.TryGetValue(name, out IFile? file))
         {
-            var srcPath = src.Path;
-            if (srcPath.Contains(ZipFileSystem.ArchiveSeparator))
-            {
-                LoadResourceFile([srcPath.Split(ZipFileSystem.ArchiveSeparator)[0] + ZipFileSystem.ArchiveSeparator + path]);
-            }
-            else
-            {
-                var dir = Path.GetDirectoryName(srcPath);
-                if (dir is not null)
-                {
-                    var fullPath = Path.Combine(dir, path);
-                    LoadResourceFile([fullPath]);
-                }
-            }
+            if (src is null)
+                return null;
+
+            var related = _fileSystem.LoadRelated(src, name);
+            if (related.Count == 0)
+                return null;
+
+            file = new CustomFileReaderProvider(related[0]);
+            LoadedFiles.TryAdd(name, file);
         }
-        
-        if (LoadedFiles.TryGetValue(path, out IFile? file))
+
+        if (file is IReaderProvider readerProvider)
         {
-            if (file is IReaderProvider readerProvider)
-            {
-                var reader = readerProvider.CreateReader();
-                reader.Seek((long)streamingInfo.offset);
-                return reader.ReadBytes((int)streamingInfo.size);
-            }
+            var reader = readerProvider.CreateReader();
+            reader.Seek((long)streamingInfo.offset);
+            return reader.ReadBytes((int)streamingInfo.size);
         }
 
         return null;
