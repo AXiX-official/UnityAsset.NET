@@ -10,6 +10,11 @@ public struct ChannelInfo : IPreDefinedInterface
     public byte format { get; set; }
     public byte dimension { get; set; }
     
+    public byte GetMaskedDimension()
+    {
+        return (byte)(dimension & 0xF);
+    }
+    
     public ChannelInfo(IReader reader)
     {
         stream = reader.ReadByte();
