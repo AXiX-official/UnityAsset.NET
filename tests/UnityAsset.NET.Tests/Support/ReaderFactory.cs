@@ -50,9 +50,9 @@ public static class ReaderFactory
         "MemoryReader" => new MemoryReader(bytes),
         "CustomFileReader" => new CustomFileReader(RawFile("payload.bin", bytes), bufferSize: 16),
         "SlicedReader" => new SlicedReader(new MemoryReaderProvider(bytes), 0, (ulong)bytes.Length),
-        "BlockReader" => new BlockReaderProvider(
+        "BlockReader" => new BlockReader(new BlockReaderProvider(
             [new StorageBlockInfo((uint)bytes.Length, (uint)bytes.Length, (StorageBlockFlags)CompressionType.None)], 
-            new MemoryReaderProvider(bytes)).CreateReader(),
+            new MemoryReaderProvider(bytes))),
         _ => throw new ArgumentOutOfRangeException(nameof(impl), impl.Name, "Unknown reader implementation."),
     };
 

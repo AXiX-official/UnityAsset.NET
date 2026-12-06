@@ -37,6 +37,7 @@ namespace UnityAsset.NET.IO.Reader
 
     public class BlockReaderProvider : IReaderProvider, IReaderRangeProvider
     {
+        private readonly bool _allStored;
         public IReadOnlyList<BlockInfo> Blocks { get; }
         public IReaderProvider Source { get; }
         public long Length { get; }
@@ -48,6 +49,7 @@ namespace UnityAsset.NET.IO.Reader
         {
             Source = source;
             var layout = new BlockInfo[blocks.Length];
+            _allStored = true;
             ulong currentOffset = 0;
             ulong uncompressedOffset = 0;
             foreach (var (block, i) in blocks.WithIndex())
@@ -55,6 +57,8 @@ namespace UnityAsset.NET.IO.Reader
                 if (block.CompressedSize > int.MaxValue || block.UncompressedSize > int.MaxValue)
                     throw new ArgumentOutOfRangeException(nameof(blocks), "A block must fit in a managed byte buffer.");
                 var compressionType = (CompressionType)(block.Flags & StorageBlockFlags.CompressionTypeMask);
+                if (compressionType != CompressionType.None || block.CompressedSize != block.UncompressedSize)
+                    _allStored = false;
                 layout[i] = new BlockInfo(
                     block.UncompressedSize,
                     block.CompressedSize,
@@ -74,8 +78,21 @@ namespace UnityAsset.NET.IO.Reader
             Context = context ?? BlockCacheContext.Shared;
         }
 
-        public IReader CreateReader(Endianness endian = Endianness.BigEndian) =>
-            new BlockReader(this, endian);
+        public IReader CreateReader(Endianness endian = Endianness.BigEndian)
+        {
+            if (!_allStored)
+                return new BlockReader(this, endian);
+
+            var source = Source.CreateReader(endian);
+            // Physical and logical offsets coincide. Cap the view at the block table's end:
+            // a bundle can have a directory or trailing bytes after the last stored block.
+            if (Length <= source.Length)
+                return new SlicedReader(source, 0, (ulong)Length);
+
+            // Let intact leading blocks of a truncated bundle remain readable. The block codec
+            // reports an incomplete block on first access, as it does in a mixed bundle.
+            return new BlockReader(this, endian, source);
+        }
 
         public bool TryGetReadRange(ulong offset, ulong length, out ReaderRange range)
         {
@@ -118,9 +135,12 @@ namespace UnityAsset.NET.IO.Reader
         private readonly BlockCacheContext _context;
 
         public BlockReader(BlockReaderProvider provider, Endianness endian = Endianness.BigEndian)
+            : this(provider, endian, provider.Source.CreateReader()) { }
+
+        internal BlockReader(BlockReaderProvider provider, Endianness endian, IReader source)
         {
             Provider = provider;
-            _source = provider.Source.CreateReader();
+            _source = source;
             Length = provider.Length;
             _unityCnInfo = provider.UnityCnInfo;
             _context = provider.Context;

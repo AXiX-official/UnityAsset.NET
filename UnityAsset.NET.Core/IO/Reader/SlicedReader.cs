@@ -135,23 +135,32 @@ namespace UnityAsset.NET.IO.Reader
 
         public bool TryReadNullTerminatedString([NotNullWhen(true)] out string? result, int maxlength = int.MaxValue)
         {
-            return BaseReader.TryReadNullTerminatedString(out result, Math.Min(maxlength, (int)(Length - Position)));
+            return BaseReader.TryReadNullTerminatedString(out result, (int)Math.Min(maxlength, Length - Position));
         }
 
         public SlicedReader(IReaderProvider readerProvider, ulong start, ulong length,
             Endianness endian = Endianness.BigEndian)
+            : this(readerProvider.CreateReader(endian), start, length) { }
+
+        /// <summary>A bounded view using an existing reader's cursor and byte order.</summary>
+        public SlicedReader(IReader reader, ulong start, ulong length)
         {
             if (start > long.MaxValue)
                 throw new ArgumentOutOfRangeException(nameof(start));
             if (length > long.MaxValue - start)
                 throw new ArgumentOutOfRangeException(nameof(length));
-            BaseReader = readerProvider.CreateReader(endian);
+            BaseReader = reader;
             _offset = start;
             Length = (long)length;
             if (start > (ulong)BaseReader.Length || length > (ulong)BaseReader.Length - start)
                 throw new ArgumentOutOfRangeException(nameof(length),
                     $"Slice [{start}, {start + length}) does not fit in a reader of length {BaseReader.Length}.");
-            if (BaseReader is CustomFileReader fileReader)
+            // An asset view can lie inside a stored bundle view and a serialized-file view.
+            // Bound the one underlying read-ahead window by the smallest of those lengths.
+            var underlying = BaseReader;
+            while (underlying is SlicedReader slice)
+                underlying = slice.BaseReader;
+            if (underlying is CustomFileReader fileReader)
                 fileReader.LimitWindowSize(length);
             BaseReader.Position = (long)_offset;
         }
