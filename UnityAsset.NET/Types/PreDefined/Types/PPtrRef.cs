@@ -31,11 +31,13 @@ public sealed class PPtrRef : IUnityObject
         writer.WriteInt64(m_PathID);
     }
 
-    public AssetNode? ToAssetNode(string name = "Base")
+    public AssetNode? ToAssetNode(string name = "Base") => Describe(name, ClassName, m_FileID, m_PathID);
+
+    internal static AssetNode Describe(string name, string typeName, int fileId, long pathId)
     {
-        var root = new AssetNode { Name = name, TypeName = ClassName };
-        root.Children.Add(new AssetNode { Name = "m_FileID", TypeName = "UInt32", Value = m_FileID });
-        root.Children.Add(new AssetNode { Name = "m_PathID", TypeName = "UInt64", Value = m_PathID });
+        var root = new AssetNode { Name = name, TypeName = typeName };
+        root.Children.Add(new AssetNode { Name = "m_FileID", TypeName = "UInt32", Value = fileId });
+        root.Children.Add(new AssetNode { Name = "m_PathID", TypeName = "UInt64", Value = pathId });
         return root;
     }
 }

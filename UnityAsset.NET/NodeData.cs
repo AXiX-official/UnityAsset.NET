@@ -9,6 +9,7 @@ namespace UnityAsset.NET;
 
 public class NodeData
 {
+    private readonly TypeTreeRepr _schema;
     public string Type;
     public string Name;
     public object Value;
@@ -20,6 +21,7 @@ public class NodeData
     
     public NodeData(IReader reader, TypeTreeRepr current)
     {
+        _schema = current;
         Type = current.TypeName;
         Name = current.Name;
         Value = ReadValue(reader, current);
@@ -586,9 +588,9 @@ public class NodeData
     
     public string ToString(int i)
     {
-        StringBuilder sb = new StringBuilder();
-        sb.Append($"{new string('\t', i)}{Type} {Name} :");
-        sb.Append(ObjectToString(Value, i));
+        var sb = new StringBuilder();
+        var root = NodeAssetTree.Create(Value, _schema, Name, Type);
+        root.ToPlainText(sb, checked(i * 4));
         return sb.ToString();
     }
 }

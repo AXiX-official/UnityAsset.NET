@@ -265,6 +265,8 @@ The old and new flag layouts are recognized from the bundle's Unity revision, in
 
 ## Assets
 
+The [NodeData plain-text guide](docs/node-data.md) describes how interpreted assets display collections, pointers and nested fields.
+
 A `SerializedFile` is a table of objects. Each object is an `Asset`: a `PathId`, a serialized type, an offset and size in the file, and — for classes that carry `m_Name` — a name. The AssetBundle object inside a bundle maps some of them to a container path.
 
 | member | what it is |

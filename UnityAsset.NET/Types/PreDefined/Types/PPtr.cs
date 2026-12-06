@@ -47,17 +47,7 @@ public class PPtr<T> : IPPtr where T : IUnityObject
         writer.WriteInt64(m_PathID);
     }
 
-    public AssetNode? ToAssetNode(string name = "Base")
-    {
-        var root = new AssetNode
-        {
-            Name = name,
-            TypeName = ClassName
-        };
-        root.Children.Add(new AssetNode { Name = "m_FileID", TypeName = "UInt32", Value = m_FileID });
-        root.Children.Add(new AssetNode { Name = "m_PathID", TypeName = "UInt64", Value = m_PathID });
-        return root;
-    }
+    public AssetNode? ToAssetNode(string name = "Base") => PPtrRef.Describe(name, ClassName, m_FileID, m_PathID);
     
     public bool TryGet(IUnitySession session, [NotNullWhen(true)] out T? result)
     {

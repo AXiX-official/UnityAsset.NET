@@ -158,37 +158,7 @@ public class NodeObject : IUnityAsset
         return builder.ToString();
     }
     
-    public AssetNode ToAssetNode(string name = "Base") => ToNode(Flush(), Schema, name);
-    
-    private static AssetNode ToNode(object value, TypeTreeRepr schema, string name)
-    {
-        var result = new AssetNode
-        {
-            Name = name, 
-            TypeName = schema.TypeName
-        };
-        var subNodes = schema.SubNodes;
-        // A value the tree keeps as itself - a pointer, a hand-written stand-in - describes its own shape: it knows the
-        // members a pointer is, which the tree no longer spells out.
-        if (value is IUnityObject concrete && concrete.ToAssetNode(name) is { } described)
-            return described;
-
-        if (schema.Kind == NodeKind.Class && value is object[] members)
-        {
-            for (var index = 0; index < subNodes.Length; index++)
-                result.Children.Add(ToNode(members[index], subNodes[index], subNodes[index].Name));
-        }
-        else if (schema.Kind == NodeKind.Array && value is Array items)
-        {
-            var element = Element(schema);
-            foreach (var item in items) result.Children.Add(ToNode(item, element, element.Name));
-        }
-        else
-        {
-            result.Value = value;
-        }
-        return result;
-    }
+    public AssetNode ToAssetNode(string name = "Base") => NodeAssetTree.Create(Flush(), Schema, name);
     
     internal static TypeTreeRepr Element(TypeTreeRepr s) => s.Element;
     

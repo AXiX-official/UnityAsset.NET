@@ -1,9 +1,11 @@
 using UnityAsset.NET.IO;
 using UnityAsset.NET.Types.PreDefined.Types;
+using UnityAsset.NET.TypeTreeHelper;
 
 namespace UnityAsset.NET.Types.PreDefined;
 
-internal sealed record PreDefinedType(Type Type, Func<IReader, object> Create, Action<IWriter, object> Write);
+internal sealed record PreDefinedType(Type Type, Func<IReader, object> Create, Action<IWriter, object> Write,
+    Func<object, TypeTreeRepr, Array>? StructArray = null);
 
 internal static class PreDefinedTypeTable
 {
@@ -14,20 +16,23 @@ internal static class PreDefinedTypeTable
     private static Dictionary<string, PreDefinedType> Build(StringComparer comparer) => new(comparer)
     {
         ["BoneWeights4"] = new(typeof(BoneWeights4), r => new BoneWeights4(r), (w, v) => ((BoneWeights4)v).Write(w)),
-        ["ChannelInfo"] = new(typeof(ChannelInfo), r => new ChannelInfo(r), (w, v) => ((ChannelInfo)v).Write(w)),
+        ["ChannelInfo"] = Struct(r => new ChannelInfo(r)),
         ["GameObject"] = new(typeof(GameObject), r => new GameObject(r), (w, v) => ((GameObject)v).Write(w)),
-        ["GUID"] = new(typeof(GUID), r => new GUID(r), (w, v) => ((GUID)v).Write(w)),
-        ["Quaternionf"] = new(typeof(Quaternionf), r => new Quaternionf(r), (w, v) => ((Quaternionf)v).Write(w)),
-        ["Rectf"] = new(typeof(Rectf), r => new Rectf(r), (w, v) => ((Rectf)v).Write(w)),
+        ["GUID"] = Struct(r => new GUID(r)),
+        ["Quaternionf"] = Struct(r => new Quaternionf(r)),
+        ["Rectf"] = Struct(r => new Rectf(r)),
         ["SecondarySpriteTexture"] = new(typeof(SecondarySpriteTexture), r => new SecondarySpriteTexture(r), (w, v) => ((SecondarySpriteTexture)v).Write(w)),
         ["SpriteAtlas"] = new(typeof(SpriteAtlas), r => new SpriteAtlas(r), (w, v) => ((SpriteAtlas)v).Write(w)),
         ["SpriteAtlasData"] = new(typeof(SpriteAtlasData), r => new SpriteAtlasData(r), (w, v) => ((SpriteAtlasData)v).Write(w)),
         ["StreamingInfo"] = new(typeof(StreamingInfo), r => new StreamingInfo(r), (w, v) => ((StreamingInfo)v).Write(w)),
         ["TypelessData"] = new(typeof(TypelessData), r => new TypelessData(r), (w, v) => ((TypelessData)v).Write(w)),
-        ["Vector2f"] = new(typeof(Vector2f), r => new Vector2f(r), (w, v) => ((Vector2f)v).Write(w)),
-        ["Vector3f"] = new(typeof(Vector3f), r => new Vector3f(r), (w, v) => ((Vector3f)v).Write(w)),
-        ["Vector4f"] = new(typeof(Vector4f), r => new Vector4f(r), (w, v) => ((Vector4f)v).Write(w)),
+        ["Vector2f"] = Struct(r => new Vector2f(r)),
+        ["Vector3f"] = Struct(r => new Vector3f(r)),
+        ["Vector4f"] = Struct(r => new Vector4f(r)),
     };
+
+    private static PreDefinedType Struct<T>(Func<IReader, T> read) where T : unmanaged, IUnityObject =>
+        new(typeof(T), r => read(r), (w, v) => ((T)v).Write(w), NodeData.StructArray<T>);
 
     public static bool TryCreate(string typeName, IReader reader, out object value)
     {
