@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using UnityAsset.NET.BundleFiles;
 using UnityAsset.NET.Diagnostics;
@@ -70,6 +71,9 @@ public class AssetManager : IUnitySession, IDisposable
     /// It is created together with the catalog it materialises, and dropped again by <see cref="Clear"/>.
     /// </summary>
     public UnityObjectFactory? Factory => _factory;
+
+    /// <summary>Time spent generating, compiling and registering the last Roslyn catalog. Null for NodeData.</summary>
+    public TimeSpan? LastCompilationTime { get; private set; }
 
     /// <summary>
     /// The decompressed block cache and its accounting, owned by this session. Exposed for instrumentation: the
@@ -280,7 +284,13 @@ public class AssetManager : IUnitySession, IDisposable
 
         var factory = new UnityObjectFactory(catalog, _typeRegistry);
 
+#if !UNITYASSET_NODEDATA
+        var compileStart = Stopwatch.GetTimestamp();
+#endif
         _typeRegistry.LoadTypes(catalog, _options.MissingType, out var skipped);
+#if !UNITYASSET_NODEDATA
+        LastCompilationTime = Stopwatch.GetElapsedTime(compileStart);
+#endif
         foreach (var skippedHash in skipped)
         {
             // Already reported as missing, or not in this catalog at all: the reason the session keeps is the one the
@@ -669,6 +679,7 @@ public class AssetManager : IUnitySession, IDisposable
         LoadedFiles = new ();
         Version = null;
         BuildTarget = null;
+        LastCompilationTime = null;
 
         _fileSystem.Clear();
 

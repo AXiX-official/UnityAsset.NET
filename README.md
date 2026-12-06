@@ -496,6 +496,8 @@ The choice is made when the library is compiled, not when a session is created. 
 
 ## Testing
 
+The [asset parsing benchmark](docs/benchmark.md) compares runtime Roslyn, runtime NodeData and NativeAOT NodeData on a directory supplied by the runner. It reports Roslyn compilation and warm parsing separately.
+
 The tests were written with an LLM rather than by hand. They are a regression net rather than a specification: they
 pin what the code does today, so treat a change in their expectations as something to review rather than to trust.
 
