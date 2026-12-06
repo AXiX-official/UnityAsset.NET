@@ -31,10 +31,15 @@ internal static class TpkNodeInterner
             return cached;
 
         var node = blob.NodeBuffer[index];
+        var indices = node.SubNodes;
+        var children = indices.Length == 0 ? Array.Empty<TypeTreeRepr>() : new TypeTreeRepr[indices.Length];
+        for (var i = 0; i < indices.Length; i++)
+            children[i] = Create(blob, indices[i], memo);
+
         var repr = TypeTreeRepr.Create(
             blob.StringBuffer[node.Name],
             blob.StringBuffer[node.TypeName],
-            node.SubNodes.Select(child => Create(blob, child, memo)).ToArray(),
+            children,
             (node.MetaFlag & AlignMetaFlag) != 0);
 
         if (memo is not null)
