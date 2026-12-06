@@ -151,6 +151,8 @@ namespace UnityAsset.NET.IO.Reader
             if (start > (ulong)BaseReader.Length || length > (ulong)BaseReader.Length - start)
                 throw new ArgumentOutOfRangeException(nameof(length),
                     $"Slice [{start}, {start + length}) does not fit in a reader of length {BaseReader.Length}.");
+            if (BaseReader is CustomFileReader fileReader)
+                fileReader.LimitWindowSize(length);
             BaseReader.Position = (long)_offset;
         }
     }
