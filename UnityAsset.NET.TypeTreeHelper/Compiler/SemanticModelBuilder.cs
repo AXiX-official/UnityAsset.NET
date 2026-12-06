@@ -7,36 +7,9 @@ namespace UnityAsset.NET.TypeTreeHelper.Compiler;
 
 public class SemanticModelBuilder
 {
-    private readonly Dictionary<int, IUnityTypeInfo> _cache = new();
+    private readonly Dictionary<TypeTreeRepr, IUnityTypeInfo> _cache = new(ReferenceEqualityComparer.Instance);
     public Dictionary<(string Name, int Hash), ClassTypeInfo> DiscoveredTypes { get; } = new();
-    private Dictionary<int, string> _cachedGenericTypes = new();
-    
-    private string GetGenricType(TypeTreeRepr node)
-    {
-        if (_cachedGenericTypes.TryGetValue(node.Hash, out var type))
-        {
-            return type;
-        }
 
-        if (node.TypeName == "Keyframe")
-        {
-            type = node.SubNodes[1].TypeName;
-            _cachedGenericTypes[node.Hash] = type;
-            return type;
-        }
-        
-        if (node.TypeName == "AnimationCurve")
-        {
-            type = GetGenricType(node.SubNodes[0].SubNodes[0].SubNodes[1]); // keyframe<T> m_Curve
-            _cachedGenericTypes[node.Hash] = type;
-            return type;
-        }
-
-        type = string.Empty;
-        _cachedGenericTypes[node.Hash] = type;
-        return type;
-    }
-    
     public ClassTypeInfo? Build(UnityTypeSchema schema, bool isRootClass = false)
     {
         // The class emitter generates one Unity version per class: the tree its file carries, or the type tree
@@ -55,19 +28,13 @@ public class SemanticModelBuilder
         // a root is identified and looked up by its class name, and the tree name is only the fallback.
         var name = schema.Name;
 
-        bool isGenericType = current.TypeName switch
-        {
-            "Keyframe" => true,
-            "AnimationCurve" => true,
-            _ => false
-        };
-        
         string? inferredInterfaceName = current.TypeName switch
         {
             "Keyframe" => "IKeyframe`1",
             "AnimationCurve" => "IAnimationCurve`1",
             _ => null
         };
+        bool isGenericType = inferredInterfaceName != null;
         if (inferredInterfaceName is null)
         {
             inferredInterfaceName = $"I{name}";
@@ -76,50 +43,43 @@ public class SemanticModelBuilder
         }
 
         // What the interface says comes from the generated table, not from reflecting over the compiled interface.
-        var interfaceSchema = InterfaceSchemaTable.Entries.GetValueOrDefault(inferredInterfaceName!);
+        var interfaceSchema = InterfaceSchemaTable.Entries.GetValueOrDefault(inferredInterfaceName);
         var interfaceMembers = interfaceSchema?.Members.ToDictionary(member => member.Name, StringComparer.Ordinal);
         interfaceMembers?.Remove("ClassName");
         
-        var fields = new List<UnityFieldInfo>();
+        var fields = new List<UnityFieldInfo>(version.Members.Count);
 
         foreach (var member in version.Members)
         {
             var node = member.Node;
 
-            var sanitizedName = Helper.SanitizeName(node.Name);
-            bool isOptional = interfaceMembers?.TryGetValue(sanitizedName, out var interfaceMember) == true
-                              && interfaceMember.IsOptional;
-            
+            var fieldName = Helper.SanitizeName(node.Name);
             var fieldTypeInfo = ResolveNode(node);
+            var declaredMember = interfaceMembers?.GetValueOrDefault(fieldName);
 
-            var fieldName = Helper.SanitizeName(node.Name); 
-            
             fields.Add(new UnityFieldInfo
             {
                 Name = fieldName,
                 RequireAlign = node.RequiresAlign,
-                NeedsNullGuard = NeedsNullGuard(isOptional, isGenericType, interfaceMembers, fieldName, fieldTypeInfo),
-                DeclaredTypeSyntax =
-                    !isGenericType
-                    ? interfaceMembers?.TryGetValue(fieldName, out var declaredMember) ?? false
-                    ? SyntaxFactory.ParseTypeName(declaredMember.DeclaredType) : fieldTypeInfo.ToTypeSyntax()
+                NeedsNullGuard = NeedsNullGuard(declaredMember, isGenericType, fieldTypeInfo),
+                DeclaredTypeSyntax = declaredMember != null && !isGenericType
+                    ? SyntaxFactory.ParseTypeName(declaredMember.DeclaredType)
                     : fieldTypeInfo.ToTypeSyntax(),
                 TypeInfo = fieldTypeInfo
             });
         }
-        
-        
+
         var interfaceName = isRootClass ? "IUnityAsset" : "IUnityObject";
 
         if (interfaceSchema != null)
         {
             if (current.TypeName == "Keyframe")
             {
-                interfaceName = $"IKeyframe<{GetGenricType(current)}>";
+                interfaceName = $"IKeyframe<{UnityTypeResolver.GetGenericTypeName(current)}>";
             }
             else if (current.TypeName == "AnimationCurve")
             {
-                interfaceName = $"IAnimationCurve<{GetGenricType(current)}>";
+                interfaceName = $"IAnimationCurve<{UnityTypeResolver.GetGenericTypeName(current)}>";
             }
             else if (Helper.NoInterfaceTypes.Contains(name) || Helper.ClassInterfacesTakenByNestedTypes.Contains(name))
             {
@@ -129,7 +89,7 @@ public class SemanticModelBuilder
             }
             else
             {
-                interfaceName = inferredInterfaceName!;
+                interfaceName = inferredInterfaceName;
             }
         }
         
@@ -158,21 +118,17 @@ public class SemanticModelBuilder
     /// "?" the shape of the type info says whether it is a reference one.
     /// </summary>
     private static bool NeedsNullGuard(
-        bool isOptional,
+        InterfaceMemberSchema? member,
         bool isGenericMember,
-        Dictionary<string, InterfaceMemberSchema>? interfaceMembers,
-        string fieldName,
         IUnityTypeInfo typeInfo)
     {
-        if (!isOptional)
+        if (member?.IsOptional != true)
             return false;
 
         // A "T?" on an unconstrained type parameter is only an annotation once that parameter is a value type, so a
         // generic member is judged by the shape it was instantiated with; a concrete "Vector3f?" really is a
         // Nullable<Vector3f> and has to be guarded.
-        if (!isGenericMember
-            && interfaceMembers?.TryGetValue(fieldName, out var member) == true
-            && member.DeclaredType.EndsWith('?'))
+        if (!isGenericMember && member.DeclaredType.EndsWith('?'))
             return true;
 
         return CanBeNull(typeInfo);
@@ -185,7 +141,7 @@ public class SemanticModelBuilder
     private static bool CanBeNull(IUnityTypeInfo typeInfo)
         => typeInfo switch
         {
-            PrimitiveTypeInfo primitive => primitive.PrimitiveSyntax.ToString() == "string",
+            PrimitiveTypeInfo primitive => primitive.TypeTreeRepr.Kind == NodeKind.String,
             ClassTypeInfo => true,
             GenericPPtrTypeInfo => true,
             VectorTypeInfo or MapTypeInfo => true, // declared as arrays
@@ -194,13 +150,12 @@ public class SemanticModelBuilder
 
     private IUnityTypeInfo ResolveNode(TypeTreeRepr node)
     {
-        var hash = node.GetHashCode();
-        if (_cache.TryGetValue(hash, out var cachedInfo)) return cachedInfo;
+        if (_cache.TryGetValue(node, out var cachedInfo)) return cachedInfo;
 
         IUnityTypeInfo typeInfo;
         if (Helper.IsPrimitive(node))
         {
-            var csharpType = Helper.GetCSharpPrimitiveType(node.TypeName);
+            var csharpType = Helper.GetCSharpPrimitiveType(node.Kind);
             typeInfo = new PrimitiveTypeInfo
             {
                 TypeTreeRepr = node,
@@ -208,9 +163,9 @@ public class SemanticModelBuilder
                 PrimitiveSyntax = SyntaxFactory.ParseTypeName(csharpType)
             };
         }
-        else if (Helper.IsGenericPPtr(node))
+        else if (node.Kind == NodeKind.PPtr)
         {
-            var genericTypeName = node.TypeName.Substring(5, node.TypeName.Length - 6);
+            var genericTypeName = node.TypeName[5..^1];
             typeInfo = new GenericPPtrTypeInfo
             {
                 TypeTreeRepr = node,
@@ -225,7 +180,7 @@ public class SemanticModelBuilder
                 PredefinedTypeSyntax = SyntaxFactory.ParseTypeName(Helper.SanitizeName(node.TypeName))
             };
         }
-        else if (Helper.IsPair(node))
+        else if (node.Kind == NodeKind.Pair)
         {
             var children = node.SubNodes;
             var item1Node = children[0];
@@ -239,11 +194,12 @@ public class SemanticModelBuilder
                 Item2RequireAlign = item2Node.RequiresAlign
             };
         }
-        else if (Helper.IsMap(node))
+        else if (node.Kind == NodeKind.Map)
         {
-            // Ahead of the vector check: a map carries an Array child just like a vector, so the vector test would
-            // swallow it and every map would silently become a vector of pairs.
-            var pairNode = node.SubNodes[0].SubNodes[1];
+            // Keeping maps distinct lets the emitter bind key/value readers and apply pair padding.
+            var pairNode = node.Element;
+            if (pairNode.Kind != NodeKind.Pair)
+                throw new InvalidDataException($"Expected a pair element for map {node.Name}.");
             typeInfo = new MapTypeInfo
             {
                 TypeTreeRepr = node,
@@ -251,9 +207,9 @@ public class SemanticModelBuilder
                 PairRequireAlign = pairNode.RequiresAlign
             };
         }
-        else if (Helper.IsVector(node))
+        else if (node.Kind == NodeKind.Array)
         {
-            var elementNode = node.SubNodes[0].SubNodes[1];
+            var elementNode = node.Element;
             typeInfo = new VectorTypeInfo
             {
                 TypeTreeRepr = node,
@@ -266,7 +222,7 @@ public class SemanticModelBuilder
             typeInfo = Build(UnitySchemaBuilder.Build(node.TypeName, node))!;
         }
 
-        _cache[hash] = typeInfo;
+        _cache[node] = typeInfo;
         return typeInfo;
     }
 }

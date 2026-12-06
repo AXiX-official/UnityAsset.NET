@@ -11,8 +11,6 @@ public readonly struct VectorTypeInfo : IUnityTypeInfo
 
     public TypeSyntax ToTypeSyntax()
     {
-        /*return SyntaxFactory.GenericName("List")
-            .AddTypeArgumentListArguments(ElementType.ToTypeSyntax());*/
         return SyntaxFactory.ArrayType(ElementType.ToTypeSyntax())
             .AddRankSpecifiers(
                 SyntaxFactory.ArrayRankSpecifier(

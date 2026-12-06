@@ -402,6 +402,8 @@ The interface tree covers the common Unity classes. A class outside it still par
 
 ## Advanced
 
+See the [type tree compiler guide](docs/type-tree-compiler.md) for the stages from serialized schema to generated C#, including container aliases, alignment and version-dependent interfaces.
+
 ### IVirtualFileTransform
 
 `IVirtualFileTransform` is a file-system-level hook that can modify the bytes of a file before the library sees them. It is useful for decryption, decompression or other transformations that are not handled by the library itself.

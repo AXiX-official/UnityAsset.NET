@@ -10,6 +10,7 @@ public struct ChannelInfo : IPreDefinedInterface
     public byte format { get; set; }
     public byte dimension { get; set; }
     
+    /// <summary>The component count, excluding the flags stored in the upper four bits.</summary>
     public byte GetMaskedDimension()
     {
         return (byte)(dimension & 0xF);
@@ -20,7 +21,7 @@ public struct ChannelInfo : IPreDefinedInterface
         stream = reader.ReadByte();
         offset = reader.ReadByte();
         format = reader.ReadByte();
-        dimension = (Byte)(reader.ReadByte() & 0xF);
+        dimension = reader.ReadByte();
     }
     
     public void Write(IWriter writer)
