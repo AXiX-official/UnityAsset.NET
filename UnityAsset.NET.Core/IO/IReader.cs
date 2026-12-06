@@ -179,14 +179,10 @@ namespace UnityAsset.NET.IO
                 throw new InvalidDataException(
                     $"A vector of {count} × {elementSize} byte(s) is {byteCount} bytes, more than one read can span.");
 
-            var bytes = ReadSpan((int)byteCount);
-            var values = MemoryMarshal.Cast<byte, T>(bytes).ToArray();
-
-            // A short read must fail the way the element-by-element path does, instead of silently returning a
-            // truncated vector and shifting every following field.
-            if (values.Length != count)
-                throw new EndOfStreamException(
-                    $"A vector of {count} elements needs {byteCount} bytes, but only {bytes.Length} are left.");
+            // Read into the returned array. A file reader or a span crossing bundle blocks would otherwise
+            // materialize the entire byte range before copying it into the typed array.
+            var values = new T[count];
+            ReadExactly(MemoryMarshal.AsBytes(values.AsSpan()));
 
             if ((Endian == Endianness.BigEndian) != !BitConverter.IsLittleEndian)
                 ElementSwap.Reverse(values.AsSpan(), elementSize);

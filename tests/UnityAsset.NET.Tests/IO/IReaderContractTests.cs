@@ -178,6 +178,26 @@ public sealed class IReaderContractTests
         Assert.Equal(4, reader.Position);
     }
 
+    [Theory]
+    [MemberData(nameof(ReaderFactory.AllData), MemberType = typeof(ReaderFactory))]
+    public void ReadArrayBlock_FillsTypedStorageAcrossReaderWindows(ReaderImpl impl)
+    {
+        // The leading byte gives the vector an unaligned start. Its payload crosses the test file reader's window.
+        var bytes = Payload(34);
+        var reader = impl.Create(bytes);
+        foreach (var endian in new[] { Endianness.LittleEndian, Endianness.BigEndian })
+        {
+            reader.Position = 1;
+            reader.Endian = endian;
+            var values = reader.ReadArrayBlock<int>(8);
+
+            reader.Position = 1;
+            foreach (var value in values)
+                Assert.Equal(reader.ReadInt32(), value);
+            Assert.Equal(33, reader.ReadByte());
+        }
+    }
+
     [Fact]
     public void ReadArrayBlock_CountLargerThanWhatIsLeft_ThrowsBeforeTheMultiply()
     {
