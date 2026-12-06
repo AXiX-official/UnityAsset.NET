@@ -103,6 +103,8 @@ public class NodeData
                     if (IsCsharpPrim(element.Kind)) value = ReadCsharpPrimArray(reader, element, size);
                     else if (IsPrimArray(element) is { } flat) value = ReadPrimArray(reader, element, size, flat);
                     else if (size == 0) value = Array.Empty<object>();
+                    else if (!element.RequiresAlign && element.Kind is NodeKind.Char or NodeKind.Boolean)
+                        value = ReadByteSlots(reader, element.Kind, size);
                     else
                     {
                         var items = new object[size];
@@ -146,6 +148,28 @@ public class NodeData
     private static bool IsCsharpPrim(NodeKind kind) => kind is NodeKind.SInt8 or NodeKind.UInt8 or NodeKind.Int16
         or NodeKind.UInt16 or NodeKind.Int32 or NodeKind.UInt32 or NodeKind.Int64 or NodeKind.UInt64
         or NodeKind.Single or NodeKind.Double or NodeKind.String;
+
+    private static readonly object[] BoxedBytes = Enumerable.Range(0, 256).Select(i => (object)(byte)i).ToArray();
+    private static readonly object BoxedFalse = false;
+    private static readonly object BoxedTrue = true;
+
+    // char and bool vectors expose object[] slots. Populate them from the contiguous wire bytes
+    // without recursively parsing and boxing an immutable scalar for every slot (e.g. Font.m_FontData).
+    private static object[] ReadByteSlots(IReader reader, NodeKind kind, int count)
+    {
+        var bytes = reader.ReadSpan(count);
+        if (bytes.Length != count) throw new EndOfStreamException();
+        var slots = new object[count];
+        if (kind == NodeKind.Char)
+        {
+            for (int i = 0; i < slots.Length; i++) slots[i] = BoxedBytes[bytes[i]];
+        }
+        else
+        {
+            for (int i = 0; i < slots.Length; i++) slots[i] = bytes[i] == 0 ? BoxedFalse : BoxedTrue;
+        }
+        return slots;
+    }
     
     private static (NodeKind Kind, int Leaves)? IsPrimArray(TypeTreeRepr element)
     {
