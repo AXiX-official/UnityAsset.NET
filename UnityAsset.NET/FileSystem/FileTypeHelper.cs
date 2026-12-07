@@ -51,7 +51,7 @@ public static class FileTypeHelper
         if (head.Length < 20 || length < 20)
             return FileType.ResourceFile;
 
-        if (SerializedFileHeader.TryParse(new MemoryReader(head[..Math.Min(head.Length, ClassificationBytes)].ToArray()), out _))
+        if (SerializedFileHeader.TryParse(new MemoryReader(head[..Math.Min(head.Length, ClassificationBytes)].ToArray()), out var header) && header.FileSize < (ulong)length)
             return FileType.SerializedFile;
 
         return FileType.ResourceFile;

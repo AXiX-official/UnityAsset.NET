@@ -70,6 +70,9 @@ public sealed class SerializedFileHeader
             return false;
         }
         
+        if (header.MetadataSize > header.FileSize || header.DataOffset > header.FileSize)
+            return false;
+        
         return true;
     }
 
