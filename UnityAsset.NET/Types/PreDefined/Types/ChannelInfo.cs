@@ -20,7 +20,7 @@ public struct ChannelInfo : IPreDefinedInterface
         stream = reader.ReadByte();
         offset = reader.ReadByte();
         format = reader.ReadByte();
-        dimension = (Byte)(reader.ReadByte() & 0xF);
+        dimension = reader.ReadByte();
     }
     
     public void Write(IWriter writer)

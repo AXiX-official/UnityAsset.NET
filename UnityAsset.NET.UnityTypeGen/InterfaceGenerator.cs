@@ -341,13 +341,13 @@ public class InterfaceGenerator
         {
             var type = subNode.TypeName;
         
-            if (type.StartsWith("PPtr<"))
+            if (subNode.Kind == NodeKind.PPtr)
                 type = "PPtr";
             
-            if (Helper.IsPrimitive(type))
+            if (Helper.IsPrimitive(subNode))
                 continue;
             
-            if (!Helper.ExcludedBasicTypes.Contains(type) && !Helper.NoInterfaceTypes.Contains(type) && !Helper.ExcludedTypes.Contains(type))
+            if (subNode.Kind is not (NodeKind.Array or NodeKind.Map or NodeKind.Pair) && !Helper.ExcludedBasicTypes.Contains(type) && !Helper.NoInterfaceTypes.Contains(type) && !Helper.ExcludedTypes.Contains(type))
             {
                 if (!subNodes.TryGetValue(type, out var dict))
                 {
@@ -375,10 +375,10 @@ public class InterfaceGenerator
         {
             var type = subNode.TypeName;
         
-            if (type.StartsWith("PPtr<"))
+            if (subNode.Kind == NodeKind.PPtr)
                 type = "PPtr";
             
-            if (Helper.IsPrimitive(type))
+            if (Helper.IsPrimitive(subNode))
                 continue;
             
             if (subNodes.TryGetValue(type, out var dict))
@@ -396,7 +396,7 @@ public class InterfaceGenerator
             }
             else if (forceAdd)
             {
-                if (!Helper.ExcludedBasicTypes.Contains(type) && !Helper.NoInterfaceTypes.Contains(type) && !Helper.ExcludedTypes.Contains(type))
+                if (subNode.Kind is not (NodeKind.Array or NodeKind.Map or NodeKind.Pair) && !Helper.ExcludedBasicTypes.Contains(type) && !Helper.NoInterfaceTypes.Contains(type) && !Helper.ExcludedTypes.Contains(type))
                 {
                     subNodes[type] = dict = new();
                     if (dict.TryGetValue(subNode, out var otherVersion))

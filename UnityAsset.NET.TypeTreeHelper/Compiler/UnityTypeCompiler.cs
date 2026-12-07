@@ -7,14 +7,6 @@ namespace UnityAsset.NET.TypeTreeHelper.Compiler;
 
 public class UnityTypeCompiler
 {
-    private readonly SemanticModelBuilder _semanticModelBuilder;
-    private readonly RoslynTypeBuilder _builder = new();
-    
-    public UnityTypeCompiler()
-    {
-        _semanticModelBuilder = new SemanticModelBuilder();
-    }
-
     public CompilationUnitSyntax Generate(IEnumerable<UnityTypeSchema> schemas)
     {
         var usingDirectives = SyntaxFactory.List([
@@ -30,22 +22,23 @@ public class UnityTypeCompiler
 
         var namespaceDeclaration = SyntaxFactory.NamespaceDeclaration(SyntaxFactory.ParseName("UnityAsset.NET.RuntimeTypes"));
 
-        _builder.NamespaceDeclaration = namespaceDeclaration;
+        var builder = new RoslynTypeBuilder { NamespaceDeclaration = namespaceDeclaration };
+        var semanticModel = new SemanticModelBuilder();
     
         foreach (var schema in schemas)
         {
             if (schema.Name == "MonoBehaviour")
                 continue;
-            _semanticModelBuilder.Build(schema, true);
+            semanticModel.Build(schema, true);
         }
 
-        _builder.Build(_semanticModelBuilder.DiscoveredTypes.Values);
+        builder.Build(semanticModel.DiscoveredTypes.Values);
         
 
         // Create the compilation unit (the whole file)
         var compilationUnit = SyntaxFactory.CompilationUnit()
             .WithUsings(usingDirectives)
-            .AddMembers(_builder.NamespaceDeclaration);
+            .AddMembers(builder.NamespaceDeclaration);
 
         // The interfaces declare optional members with "?", so the classes that implement them are read in the same
         // nullable context.

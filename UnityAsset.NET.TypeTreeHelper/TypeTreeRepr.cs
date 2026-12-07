@@ -1,34 +1,13 @@
 using System.Collections.Concurrent;
+using AssetRipper.Tpk.TypeTrees;
 
 namespace UnityAsset.NET.TypeTreeHelper;
 
-public enum NodeKind : byte
-{
-    SInt8,
-    UInt8,
-    Char,
-    Int16,
-    UInt16,
-    Int32,
-    UInt32,
-    Int64,
-    UInt64,
-    Single,
-    Double,
-    Boolean,
-    String,
-    Map,
-    TypelessData,
-
-    /// <summary>A vector: one subnode holding the length and the element schema.</summary>
-    Array,
-
-    /// <summary>Everything else: a structure whose subnodes are its members.</summary>
-    Class,
-}
-
 public class TypeTreeRepr : IEquatable<TypeTreeRepr>
 {
+    /// <summary>Meta flag marking a node need align.</summary>
+    private const int AlignMetaFlag = 0x4000;
+    
     public static ConcurrentDictionary<TypeTreeRepr, TypeTreeRepr> Cache = new();
     
     public readonly string Name;
@@ -39,6 +18,10 @@ public class TypeTreeRepr : IEquatable<TypeTreeRepr>
     public bool IsNamed { get; }
     public int Hash { get; }
     public NodeKind Kind { get; }
+    private readonly TypeTreeRepr? _element;
+    /// <summary>element type for container types.</summary>
+    public TypeTreeRepr Element =>
+        _element ?? throw new InvalidDataException($"Expected size and data children for {TypeName} {Name}.");
 
     private TypeTreeRepr(string name, string typeName, TypeTreeRepr[] subNodes, bool requiresAlign)
     {
@@ -47,12 +30,28 @@ public class TypeTreeRepr : IEquatable<TypeTreeRepr>
         SubNodes = subNodes;
         RequiresAlign = requiresAlign;
         IsNamed = subNodes.Any(x => x.Name == "m_Name");
-        Kind = KindOf(typeName, subNodes);
+        Kind = NodeKinds.FromTypeName(typeName);
 
-        if (TypeName == "map")
-            RequiresAlign |= SubNodes[0].SubNodes[1].RequiresAlign;
-        else if (SubNodes.Length == 1 && SubNodes[0].TypeName == "Array")
-            RequiresAlign |= SubNodes[0].RequiresAlign;
+        var layout = subNodes;
+        if (subNodes is [{ TypeName: "Array" } array])
+        {
+            layout = array.SubNodes;
+            if (Kind == NodeKind.Class)
+                Kind = NodeKind.Array;
+            RequiresAlign |= array.RequiresAlign;
+        }
+        else if (typeName == "fixed_bitset" && subNodes is [{ Kind: NodeKind.Int32 or NodeKind.UInt32, Name: "size" }, _])
+        {
+            // A counted bitset may carry its size/data fields directly, like a raw Array.
+            Kind = NodeKind.Array;
+        }
+
+        if (Kind is NodeKind.Array or NodeKind.Map &&
+            layout is [{ Kind: NodeKind.Int32 or NodeKind.UInt32 }, var element])
+            _element = element;
+        
+        if (Kind == NodeKind.Map)
+            RequiresAlign |= Element.RequiresAlign;
 
         Hash = 17;
         Hash = Hash * 31 + TypeName.GetDeterministicHashCode();
@@ -60,26 +59,6 @@ public class TypeTreeRepr : IEquatable<TypeTreeRepr>
             Hash = Hash * 31 + child.GetHashCode();
         Hash = Hash * 31 + RequiresAlign.GetHashCode();
     }
-
-    private static NodeKind KindOf(string typeName, TypeTreeRepr[] subNodes) => typeName switch
-    {
-        "SInt8" => NodeKind.SInt8,
-        "UInt8" => NodeKind.UInt8,
-        "char" => NodeKind.Char,
-        "short" or "SInt16" => NodeKind.Int16,
-        "UInt16" or "unsigned short" => NodeKind.UInt16,
-        "int" or "SInt32" => NodeKind.Int32,
-        "UInt32" or "unsigned int" or "Type*" => NodeKind.UInt32,
-        "long long" or "SInt64" => NodeKind.Int64,
-        "UInt64" or "unsigned long long" or "FileSize" => NodeKind.UInt64,
-        "float" => NodeKind.Single,
-        "double" => NodeKind.Double,
-        "bool" => NodeKind.Boolean,
-        "string" => NodeKind.String,
-        "map" => NodeKind.Map,
-        "TypelessData" => NodeKind.TypelessData,
-        _ => subNodes.Length == 1 && subNodes[0].TypeName == "Array" ? NodeKind.Array : NodeKind.Class,
-    };
 
     public static TypeTreeRepr Create(string name, string typeName, TypeTreeRepr[] subNodes, bool requiresAlign)
     {
@@ -132,5 +111,30 @@ public class TypeTreeRepr : IEquatable<TypeTreeRepr>
         } 
         
         return true;
+    }
+    
+    /// <summary>
+    /// Interning the type tree node at <paramref name="index"/> in <paramref name="blob"/>,
+    /// memoizing the result in <paramref name="cache"/>.
+    /// </summary>
+    /// <param name="blob">TypeTree Blob to read form.</param>
+    /// <param name="index">Index of the node in the <paramref name="blob"/>.</param>
+    /// <param name="cache">Cache for memoization, indexed by node index. The caller owns it.</param>
+    internal static TypeTreeRepr Create(TpkTypeTreeBlob blob, ushort index, TypeTreeRepr?[]? cache = null)
+    {
+        if (cache?[index] is { } cached)
+            return cached;
+
+        var node = blob.NodeBuffer[index];
+        var repr = Create(
+            blob.StringBuffer[node.Name],
+            blob.StringBuffer[node.TypeName],
+            node.SubNodes.Select(child => Create(blob, child, cache)).ToArray(),
+            (node.MetaFlag & AlignMetaFlag) != 0);
+
+        if (cache is not null)
+            cache[index] = repr;
+
+        return repr;
     }
 }

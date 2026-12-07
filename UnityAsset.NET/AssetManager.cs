@@ -672,7 +672,6 @@ public class AssetManager : IUnitySession, IDisposable
 
         _fileSystem.Clear();
 
-        _tpk?.Dispose();
         _tpk = null;
         _typeRegistry.Dispose();
 

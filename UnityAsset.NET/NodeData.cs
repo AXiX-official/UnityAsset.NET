@@ -72,8 +72,7 @@ public class NodeData
                 break;
             case NodeKind.Map:
             {
-                var pair = current.SubNodes[0].SubNodes[1];
-                align |= pair.RequiresAlign;
+                var pair = current.Element;
                 var first = pair.SubNodes[0];
                 var second = pair.SubNodes[1];
                 var size = reader.ReadInt32();
@@ -94,12 +93,9 @@ public class NodeData
                 }
             case NodeKind.Array:
                 {
-                    var vector = current.SubNodes[0];
-                    align |= vector.RequiresAlign;
                     var size = reader.ReadInt32();
                     ArrayBounds.Count(reader, size, "vector");
-                    var element = vector.SubNodes[1];
-
+                    var element = current.Element;
 
                     if (IsCsharpPrim(element.Kind)) value = ReadCsharpPrimArray(reader, element, size);
                     else if (IsPrimArray(element) is { } flat) value = ReadPrimArray(reader, element, size, flat);
@@ -117,7 +113,7 @@ public class NodeData
                 }
             default: // Class
                 {
-                    if (current.TypeName.StartsWith("PPtr<", StringComparison.Ordinal))
+                    if (current.Kind == NodeKind.PPtr)
                     {
                         value = new PPtrRef(reader);
                         break;
@@ -411,8 +407,7 @@ public class NodeData
                 break;
             case NodeKind.Map:
                 {
-                    var pair = current.SubNodes[0].SubNodes[1];
-                    align |= pair.RequiresAlign;
+                    var pair = current.Element;
                     var first = pair.SubNodes[0];
                     var second = pair.SubNodes[1];
                     var pairs = (List<KeyValuePair<object, object>>)value;
@@ -430,9 +425,7 @@ public class NodeData
                 break;
             case NodeKind.Array:
                 {
-                    var vector = current.SubNodes[0];
-                    align |= vector.RequiresAlign;
-                    var element = vector.SubNodes[1];
+                    var element = current.Element;
 
                     // The schema says which encoding the tree holds: a run of plain values, or one value per element.
                     if (IsCsharpPrim(element.Kind))

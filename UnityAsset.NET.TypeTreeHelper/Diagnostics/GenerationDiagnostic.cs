@@ -1,6 +1,5 @@
 namespace UnityAsset.NET.TypeTreeHelper.Diagnostics;
 
-/// <summary>What a diagnostic is about, as far as generation can say.</summary>
 public sealed record DiagnosticLocation(string? ClassName = null, string? UnityVersion = null, string? MemberPath = null)
 {
     public override string ToString()
@@ -17,13 +16,11 @@ public sealed record DiagnosticLocation(string? ClassName = null, string? UnityV
     }
 }
 
-/// <summary>One thing generation found wrong, with a stable code so a caller never has to parse the message.</summary>
 public sealed record GenerationDiagnostic(string Code, string Message, DiagnosticLocation Location)
 {
     public override string ToString() => $"{Code}: {Message} ({Location})";
 }
 
-/// <summary>The codes generation reports; stable, so a caller can act on them.</summary>
 public static class DiagnosticCodes
 {
     /// <summary>A member named m_Name is not a string, so the class cannot carry a name.</summary>

@@ -3,26 +3,15 @@ using AssetRipper.Tpk.TypeTrees;
 
 namespace UnityAsset.NET.TypeTreeHelper;
 
-/// <summary>
-/// Reads root type trees out of a tpk database for the offline interface generator. The runtime does not use this
-/// class: a session opens a <see cref="TpkTypeTreeCatalog"/> instead, which shares one database between sessions and
-/// releases it when the last one is done.
-/// <para>
-/// The two differ in what they ask for, which is why they are not one class: this one wants every class's roots across
-/// every version, because it generates an interface per class per version; the runtime wants one version's roots,
-/// because a file declares the version it was built with. The node interning they share lives in
-/// <see cref="TpkNodeInterner"/>.
-/// </para>
-/// </summary>
 public static class TpkUnityTreeNodeFactory
 {
-    private static TypeTreeRepr?[] Cache = [];
+    private static TypeTreeRepr?[] _cache = [];
     private static TpkTypeTreeBlob? _blob;
 
     public static void Init(TpkTypeTreeBlob blob)
     {
         _blob = blob;
-        Cache = new TypeTreeRepr[blob.NodeBuffer.Count];
+        _cache = new TypeTreeRepr[blob.NodeBuffer.Count];
     }
 
     public static Dictionary<string, List<(UnityVersion, TypeTreeRepr)>> GetRootTypeNodesAfterVersion(string minimalVersionStr)
@@ -70,7 +59,7 @@ public static class TpkUnityTreeNodeFactory
 
         return rootTypeNodesMap.ToDictionary(
             kvp => kvp.Key,
-            kvp => kvp.Value.Select(v => (v.version, TpkNodeInterner.Create(_blob, v.index, Cache))).ToList()
+            kvp => kvp.Value.Select(v => (v.version, TypeTreeRepr.Create(_blob, v.index, _cache))).ToList()
         );
     }
 }

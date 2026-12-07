@@ -1,18 +1,13 @@
-using System.Security.Cryptography;
-using System.Text;
-
 namespace UnityAsset.NET.TypeTreeHelper;
 
 public static class StringExtensions
 {
-    public static ulong GetStableHashCode(this string text)
-    {
-        using var sha256 = SHA256.Create();
-        byte[] textBytes = Encoding.UTF8.GetBytes(text);
-        byte[] hashBytes = sha256.ComputeHash(textBytes);
-        return BitConverter.ToUInt64(hashBytes, 0);
-    }
-    
+    /// <summary>
+    /// get a deterministic hash code for a string, <see cref="System.String.GetHashCode()"/>
+    /// uses a random seed thus is not deterministic.
+    /// </summary>
+    /// <param name="str"></param>
+    /// <returns></returns>
     public static int GetDeterministicHashCode(this string str)
     {
         unchecked

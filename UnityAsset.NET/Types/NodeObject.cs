@@ -16,7 +16,7 @@ public class NodeObject : IUnityAsset
     
     private readonly object[] _members;
     private object?[]? _reads;
-    private List<(int Index, Action Flush)>? _writeBacks;
+    private Dictionary<int, Action>? _writeBacks;
     
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TypeTreeRepr, Dictionary<string, int>> Indexes = new();
 
@@ -51,13 +51,7 @@ public class NodeObject : IUnityAsset
         var value = read(raw, schema, Reader);
         if (value is null) return default!;
 
-        (_reads ??= new object?[Schema.SubNodes.Length])[index] = value;
-
-        // A value that is the member itself, or a boxed one, cannot be mutated behind the tree's back, so nothing has to
-        // be written back. Only a copy - a stand-in rebuilt while reading, a map flattened into pairs - does.
-        if (!ReferenceEquals(value, raw) && !value.GetType().IsValueType)
-            (_writeBacks ??= new()).Add((index, () => _members[index] = write(value, schema, Reader)));
-
+        Cache(index, value, raw, schema, write);
         return value;
     }
 
@@ -68,8 +62,21 @@ public class NodeObject : IUnityAsset
     {
         if (index < 0) return;
         var schema = Schema.SubNodes[index];
-        _members[index] = write(value, schema, Reader);
-        if (_reads is { } reads) reads[index] = value;
+        var raw = write(value, schema, Reader);
+        _members[index] = raw;
+        Cache(index, value, raw, schema, write);
+    }
+    
+    private void Cache<T>(int index, T value, object raw, TypeTreeRepr schema,
+        Func<T, TypeTreeRepr, IReader, object> write)
+    {
+        (_reads ??= new object?[Schema.SubNodes.Length])[index] = value;
+        // Adapters can expose a mutable copy of a raw member (e.g. char slots as byte[]).
+        // Replace its pending writeback on assignment so Flush always uses the current property.
+        if (value is not null && !ReferenceEquals(value, raw) && !value.GetType().IsValueType)
+            (_writeBacks ??= new())[index] = () => _members[index] = write(value, schema, Reader);
+        else
+            _writeBacks?.Remove(index);
     }
 
     /// <summary>
@@ -138,7 +145,7 @@ public class NodeObject : IUnityAsset
     internal object Flush()
     {
         if (_writeBacks is { } writeBacks)
-            foreach (var (_, flush) in writeBacks) flush();
+            foreach (var flush in writeBacks.Values) flush();
         return _members;
     }
     
@@ -183,7 +190,7 @@ public class NodeObject : IUnityAsset
         return result;
     }
     
-    internal static TypeTreeRepr Element(TypeTreeRepr s) => s.SubNodes[0].SubNodes[1];
+    internal static TypeTreeRepr Element(TypeTreeRepr s) => s.Element;
     
     /// <summary>
     /// The elements of a vector as the adapter layer sees them: the values themselves for a plain vector, and the map's

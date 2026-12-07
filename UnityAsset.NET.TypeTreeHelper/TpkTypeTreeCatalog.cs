@@ -5,46 +5,19 @@ using AssetRipper.Tpk.TypeTrees;
 
 namespace UnityAsset.NET.TypeTreeHelper;
 
-public sealed class TpkTypeTreeCatalog : IDisposable
+public sealed class TpkTypeTreeCatalog
 {
-    /// <summary>The shared state behind every handle for one database path.</summary>
-    private sealed class Database
+    private readonly TpkTypeTreeBlob _blob;
+    private readonly ConcurrentDictionary<string, IReadOnlyDictionary<string, TypeTreeRepr>> _rootsByVersion;
+
+    private TpkTypeTreeCatalog(TpkTypeTreeBlob blob)
     {
-        public Database(TpkTypeTreeBlob blob)
-        {
-            Blob = blob;
-            Nodes = new TypeTreeRepr?[blob.NodeBuffer.Count];
-            RootsByVersion = new ConcurrentDictionary<string, IReadOnlyDictionary<string, TypeTreeRepr>>(StringComparer.Ordinal);
-        }
-
-        public TpkTypeTreeBlob Blob { get; }
-
-        /// <summary>Interned type trees, indexed the way the database nodes are.</summary>
-        public TypeTreeRepr?[] Nodes { get; }
-
-        /// <summary>Root type trees per Unity version, so a session does not walk the database twice.</summary>
-        public ConcurrentDictionary<string, IReadOnlyDictionary<string, TypeTreeRepr>> RootsByVersion { get; }
-
-        /// <summary>Open handles; guarded by <see cref="Gate"/>.</summary>
-        public int Handles;
-    }
-
-    private static readonly object Gate = new();
-    private static readonly Dictionary<string, Database> Databases = new(StringComparer.OrdinalIgnoreCase);
-
-    private readonly string _path;
-    private readonly Database _database;
-    private bool _disposed;
-
-    private TpkTypeTreeCatalog(string path, Database database)
-    {
-        _path = path;
-        _database = database;
+        _blob = blob;
+        _rootsByVersion = new ConcurrentDictionary<string, IReadOnlyDictionary<string, TypeTreeRepr>>();
     }
 
     /// <summary>
-    /// Opens the database at <paramref name="path"/>, reusing the one already open for that path. Every call has to
-    /// be paired with a <see cref="Dispose"/>.
+    /// Opens tpk file form disk and reads the type tree blob from it.
     /// </summary>
     public static TpkTypeTreeCatalog Open(string path)
     {
@@ -52,65 +25,33 @@ public sealed class TpkTypeTreeCatalog : IDisposable
 
         var fullPath = Path.GetFullPath(path);
 
-        lock (Gate)
+        var dataBlob = TpkFile.FromFile(fullPath).GetDataBlob();
+        if (dataBlob is not TpkTypeTreeBlob blob)
         {
-            if (!Databases.TryGetValue(fullPath, out var database))
-            {
-                var dataBlob = TpkFile.FromFile(fullPath).GetDataBlob();
-                if (dataBlob is not TpkTypeTreeBlob blob)
-                {
-                    throw new Exception(
-                        $"Unsupported blob type: {dataBlob?.GetType().FullName ?? "null"}, expected TpkTypeTreeBlob.");
-                }
-
-                database = new Database(blob);
-                Databases[fullPath] = database;
-            }
-
-            database.Handles++;
-            return new TpkTypeTreeCatalog(fullPath, database);
+            throw new Exception(
+                $"Unsupported blob type: {dataBlob.GetType().FullName ?? "null"}, expected TpkTypeTreeBlob.");
         }
+        
+        return new TpkTypeTreeCatalog(blob);
     }
 
     /// <summary>
-    /// The root type trees of one Unity version, keyed by class name. Memoized per version string.
+    /// Get the root type trees of one Unity version, keyed by class name.
     /// </summary>
     public IReadOnlyDictionary<string, TypeTreeRepr> GetRootTypeNodes(string unityVersion)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        ArgumentNullException.ThrowIfNull(unityVersion);
+        ArgumentException.ThrowIfNullOrEmpty(unityVersion);
 
-        return _database.RootsByVersion.GetOrAdd(unityVersion, BuildRootTypeNodes);
-    }
-
-    /// <summary>
-    /// Releases this handle. The database is dropped once the last handle for that path is disposed; already interned
-    /// type trees stay valid, because loaded files keep their own references to them.
-    /// </summary>
-    public void Dispose()
-    {
-        lock (Gate)
-        {
-            if (_disposed)
-                return;
-
-            _disposed = true;
-
-            if (--_database.Handles <= 0)
-                Databases.Remove(_path);
-        }
-
-        GC.SuppressFinalize(this);
+        return _rootsByVersion.GetOrAdd(unityVersion, BuildRootTypeNodes);
     }
 
     private IReadOnlyDictionary<string, TypeTreeRepr> BuildRootTypeNodes(string unityVersion)
     {
-        var blob = _database.Blob;
         UnityVersion.TryParse(unityVersion, out var version, out _);
 
         var rootTypeNodesMap = new Dictionary<string, ushort>(StringComparer.Ordinal);
 
-        foreach (var info in blob.ClassInformation)
+        foreach (var info in _blob.ClassInformation)
         {
             var isSupportedVersion = false;
 
@@ -130,7 +71,7 @@ public sealed class TpkTypeTreeCatalog : IDisposable
                 if (unityClass is null)
                     continue;
 
-                var name = blob.StringBuffer[unityClass.Name];
+                var name = _blob.StringBuffer[unityClass.Name];
                 if ((unityClass.Flags & TpkUnityClassFlags.HasReleaseRootNode) == 0)
                     continue;
 
@@ -141,9 +82,11 @@ public sealed class TpkTypeTreeCatalog : IDisposable
             }
         }
 
+        var cacheNodes = new TypeTreeRepr?[_blob.NodeBuffer.Count];
+        
         return rootTypeNodesMap.ToDictionary(
             pair => pair.Key,
-            pair => TpkNodeInterner.Create(_database.Blob, pair.Value, _database.Nodes),
+            pair => TypeTreeRepr.Create(_blob, pair.Value, cacheNodes),
             StringComparer.Ordinal);
     }
 }
