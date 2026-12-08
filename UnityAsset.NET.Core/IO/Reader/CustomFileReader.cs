@@ -9,7 +9,8 @@ namespace UnityAsset.NET.IO.Reader
     {
         private readonly IVirtualFile _data;
 
-        private readonly byte[] _buffer;
+        private byte[] _buffer = [];
+        private int _windowCapacity;
         private uint _bufferPos;
         private uint _bufferSize;
         private long _bufferStart;
@@ -23,11 +24,20 @@ namespace UnityAsset.NET.IO.Reader
             _bufferStart = cursor.Position;
             Endian = endian;
 
-            _buffer = new byte[bufferSize];
+            _windowCapacity = bufferSize;
         }
-
+        
+        // A slice knows its whole payload before the first refill. Its cursor never needs a larger window.
+        internal void LimitWindowSize(ulong length)
+        {
+            if (length == 0) throw new ArgumentOutOfRangeException(nameof(length), "Slice length must be positive.");
+            _windowCapacity = checked((int)Math.Min(length, (ulong)_windowCapacity));
+        }
+        
         private bool TryFillBuffer()
         {
+            if (_buffer.Length == 0)
+                _buffer = new byte[_windowCapacity];
             _bufferStart = Position;
             _bufferPos = 0;
             _bufferSize = 0;
