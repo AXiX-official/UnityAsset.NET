@@ -84,7 +84,7 @@ public class EditedAsset : IAsset
                       throw new InvalidOperationException("The edited asset has no session attached.");
 
         _source.Position = 0;
-        return context.Factory.Invoke(Type, _source);
+        return context.Factory.Invoke(Type, _source, _sourceFile);
     }
 
     private IUnityAsset Decode(Memory<byte> raw)
@@ -93,7 +93,7 @@ public class EditedAsset : IAsset
 
         var readerProvider = new MemoryReaderProvider(raw);
         var assetReader = new AssetReader(readerProvider, 0, (ulong)raw.Length, _sourceFile, _endianness);
-        return context.Factory.Invoke(Type, assetReader);
+        return context.Factory.Invoke(Type, assetReader, _sourceFile);
     }
 
     public void Edit(IAssetEdit edit)

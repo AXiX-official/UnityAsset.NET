@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using UnityAsset.NET.Extensions;
+using UnityAsset.NET.Files.SerializedFiles;
 using UnityAsset.NET.IO;
 using UnityAsset.NET.Types.PreDefined;
 using UnityAsset.NET.Types.PreDefined.Types;
@@ -13,21 +15,23 @@ public class NodeData
     public string Type;
     public string Name;
     public object Value;
+    private SerializedFile? _sourceFile;
     
     public T As<T>()
     {
         return (T)Value;
     }
     
-    public NodeData(IReader reader, TypeTreeRepr current)
+    public NodeData(IReader reader, TypeTreeRepr current, SerializedFile? sourceFile = null)
     {
         _schema = current;
         Type = current.TypeName;
         Name = current.Name;
-        Value = ReadValue(reader, current);
+        Value = ReadValue(reader, _schema, sourceFile);
+        _sourceFile = sourceFile;
     }
     
-    public static object ReadValue(IReader reader, TypeTreeRepr current)
+    public static object ReadValue(IReader reader, TypeTreeRepr current, SerializedFile? sourceFile = null, bool hasRegistered = false)
     {
         object value;
         var align = current.RequiresAlign;
@@ -73,20 +77,20 @@ public class NodeData
                 value = reader.ReadSizedString();
                 break;
             case NodeKind.Map:
-            {
-                var pair = current.Element;
-                var first = pair.SubNodes[0];
-                var second = pair.SubNodes[1];
-                var size = reader.ReadInt32();
-                ArrayBounds.Count(reader, size, "map");
-                var dic = new List<KeyValuePair<object, object>>(size);
-                for (int j = 0; j < size; j++)
                 {
-                    dic.Add(new KeyValuePair<object, object>(ReadValue(reader, first), ReadValue(reader, second)));
-                    if (pair.RequiresAlign) reader.Align(4);
-                }
-                value = dic;
-                break;
+                    var pair = current.Element;
+                    var first = pair.SubNodes[0];
+                    var second = pair.SubNodes[1];
+                    var size = reader.ReadInt32();
+                    ArrayBounds.Count(reader, size, "map");
+                    var dic = new List<KeyValuePair<object, object>>(size);
+                    for (int j = 0; j < size; j++)
+                    {
+                        dic.Add(new KeyValuePair<object, object>(ReadValue(reader, first, sourceFile, hasRegistered), ReadValue(reader, second, sourceFile, hasRegistered)));
+                        if (pair.RequiresAlign) reader.Align(4);
+                    }
+                    value = dic;
+                    break;
                 }
             case NodeKind.TypelessData:
                 {
@@ -107,7 +111,7 @@ public class NodeData
                         var items = new object[size];
                         for (int j = 0; j < size; j++)
                         {
-                            items[j] = ReadValue(reader, element);
+                            items[j] = ReadValue(reader, element, sourceFile, hasRegistered);
                         }
                         value = items;
                     }
@@ -126,12 +130,47 @@ public class NodeData
                         value = concrete;
                         break;
                     }
-
+                    
                     var subNodes = current.SubNodes;
                     var members = new object[subNodes.Length];
-                    for (int j = 0; j < subNodes.Length; j++)
+
+                    if (current.TypeName == "ReferencedObject")
                     {
-                        members[j] = ReadValue(reader, subNodes[j]);
+                        var typeIndex = -1;
+                        foreach (var (subNode, i) in subNodes.WithIndex())
+                        {
+                            if (subNode.Name == "type") typeIndex = i;
+                            if (subNode.TypeName == "ReferencedObjectData")
+                            {
+                                var refTypeNode = GetRefTypeNode((object[])members[typeIndex], subNodes[typeIndex].SubNodes, sourceFile);
+                                if (refTypeNode == null) continue;
+                                members[i] = ReadValue(reader, refTypeNode, sourceFile, hasRegistered);
+                            }
+                            else
+                            {
+                                members[i] = ReadValue(reader, subNode, sourceFile, hasRegistered);
+                            }
+                        }
+                        
+                        value = members;
+                        break;
+                    }
+                    
+                    foreach (var (subNode, i) in subNodes.WithIndex())
+                    {
+                        if (subNode.TypeName == "ManagedReferencesRegistry")
+                        {
+                            if (hasRegistered)
+                            {
+                                members[i] = new object();
+                                continue;
+                            }
+                            else
+                            {
+                                hasRegistered = true;
+                            }
+                        }
+                        members[i] = ReadValue(reader, subNode, sourceFile, hasRegistered);
                     }
                     value = members;
                     break;
@@ -140,6 +179,30 @@ public class NodeData
         if (align)
             reader.Align(4);
         return value;
+    }
+
+    public static TypeTreeRepr? GetRefTypeNode(object[] members, TypeTreeRepr[] nodes, SerializedFile? sf)
+    {
+        if (sf is null) throw new InvalidOperationException("SerializedFile is null, cannot get reference type node.");
+        var @class = (string)members[Array.FindIndex(nodes, t => t.Name == "class")];
+        var ns = (string)members[Array.FindIndex(nodes, t => t.Name == "ns")];
+        var asm = (string)members[Array.FindIndex(nodes, t => t.Name == "asm")];
+        
+        if (string.IsNullOrEmpty(@class))
+            return  null;
+
+        if (sf.Metadata.RefTypes is null)
+            throw new InvalidOperationException("SerializedFile metadata RefTypes is null.");
+        
+        foreach (var refType in sf.Metadata.RefTypes)
+        {
+            var type = refType.TypeReference!;
+            if (@class == type.ClassName && ns == type.Namespace && asm == type.AssemblyName)
+            {
+                return refType.Nodes[0].ToTypeTreeRepr(refType.Nodes);
+            }
+        }
+        throw new InvalidOperationException($"ReferencedObject type {@class} not found in SerializedFile metadata RefTypes.");
     }
     
     private static bool IsCsharpPrim(NodeKind kind) => kind is NodeKind.SInt8 or NodeKind.UInt8 or NodeKind.Int16
@@ -363,7 +426,7 @@ public class NodeData
                 (bytes[left], bytes[right]) = (bytes[right], bytes[left]);
     }
     
-    public static void WriteValue(IWriter writer, TypeTreeRepr current, object value)
+    public static void WriteValue(IWriter writer, TypeTreeRepr current, object value, SerializedFile? sourceFile = null, bool hasRegistered = false)
     {
         var align = current.RequiresAlign;
         switch (current.Kind)
@@ -416,8 +479,8 @@ public class NodeData
                     writer.WriteInt32(pairs.Count);
                     foreach (var entry in pairs)
                     {
-                        WriteValue(writer, first, entry.Key);
-                        WriteValue(writer, second, entry.Value);
+                        WriteValue(writer, first, entry.Key, sourceFile, hasRegistered);
+                        WriteValue(writer, second, entry.Value, sourceFile, hasRegistered);
                         if (pair.RequiresAlign) writer.Align(4);
                     }
                     break;
@@ -428,16 +491,12 @@ public class NodeData
             case NodeKind.Array:
                 {
                     var element = current.Element;
-
-                    // The schema says which encoding the tree holds: a run of plain values, or one value per element.
                     if (IsCsharpPrim(element.Kind))
                     {
                         WriteCsharpPrimArray(writer, element, value);
                         break;
                     }
 
-                    // A vector of same-kinded structures is one flat run: its length is the scalar count, not the
-                    // element count.
                     if (IsPrimArray(element) is { } flat)
                     {
                         WritePrimArray(writer, element, value, flat);
@@ -446,13 +505,11 @@ public class NodeData
 
                     var items = (object[])value;
                     writer.WriteInt32(items.Length);
-                    foreach (var item in items) WriteValue(writer, element, item);
+                    foreach (var item in items) WriteValue(writer, element, item, sourceFile, hasRegistered);
                     break;
                 }
-            default: // Class: one member per subnode, in the same order they were read
+            default:
                 {
-                    // The tree's concrete values encode themselves: a type the catalog knows writes through its own
-                    // writer, and a pointer is its two scalars.
                     if (PreDefinedTypeTable.TryWrite(current.TypeName, writer, value))
                         break;
 
@@ -464,9 +521,36 @@ public class NodeData
 
                     var subNodes = current.SubNodes;
                     var members = (object[])value;
-                    for (var index = 0; index < subNodes.Length; index++)
+                    
+                    if (current.TypeName == "ReferencedObject")
                     {
-                        WriteValue(writer, subNodes[index], members[index]);
+                        var typeIndex = -1;
+                        foreach (var (subNode, i) in subNodes.WithIndex())
+                        {
+                            if (subNode.Name == "type") typeIndex = i;
+                            if (subNode.TypeName == "ReferencedObjectData")
+                            {
+                                var refTypeNode = GetRefTypeNode((object[])members[typeIndex], subNodes[typeIndex].SubNodes, sourceFile);
+                                if (refTypeNode == null) continue;
+                                WriteValue(writer, refTypeNode, members[i], sourceFile, hasRegistered);
+                            }
+                            else
+                            {
+                                WriteValue(writer, subNode, members[i], sourceFile, hasRegistered);
+                            }
+                        }
+                        break;
+                    }
+                    
+                    foreach (var (subNode, i) in subNodes.WithIndex())
+                    {
+                        if (subNode.TypeName == "ManagedReferencesRegistry")
+                        {
+                            if (hasRegistered)
+                                continue;
+                            hasRegistered = true;
+                        }
+                        WriteValue(writer, subNode, members[i], sourceFile, hasRegistered);
                     }
                     break;
                 }
@@ -588,7 +672,7 @@ public class NodeData
     public string ToString(int i)
     {
         var sb = new StringBuilder();
-        var root = NodeAssetTree.Create(Value, _schema, Name, Type);
+        var root = NodeAssetTree.Create(Value, _schema, Name, Type, _sourceFile);
         root.ToPlainText(sb, checked(i * 4));
         return sb.ToString();
     }

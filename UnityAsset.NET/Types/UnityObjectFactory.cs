@@ -19,7 +19,7 @@ public sealed class UnityObjectFactory
         _typeRegistry = typeRegistry;
     }
 
-    public IUnityAsset Create(SerializedType sType, IReader reader)
+    public IUnityAsset Create(SerializedType sType, IReader reader, SerializedFile sourceFile)
     {
         ArgumentNullException.ThrowIfNull(sType);
 
@@ -31,7 +31,7 @@ public sealed class UnityObjectFactory
                     $"MonoBehaviour is not part of this catalog ({sType.Describe()}). The file it belongs to was " +
                     "not loaded through the session that owns this factory.");
 
-            return new PreDefined.Types.MonoBehaviour(reader, source.TypeTree);
+            return new PreDefined.Types.MonoBehaviour(reader, source.TypeTree, sourceFile);
         }
         
         var create = _typeRegistry.GetFactory(sType);

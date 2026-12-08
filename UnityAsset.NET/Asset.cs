@@ -44,7 +44,7 @@ public class Asset : IEquatable<Asset>, IAsset
         IUnityAsset value;
         try
         {
-            value = context.Factory.Invoke(Info.Type, DataReader);
+            value = context.Factory.Invoke(Info.Type, DataReader, SourceFile);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

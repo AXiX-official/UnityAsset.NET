@@ -1,3 +1,5 @@
+using UnityAsset.NET.Extensions;
+using UnityAsset.NET.Files.SerializedFiles;
 using UnityAsset.NET.Types.PreDefined;
 using UnityAsset.NET.Types.PreDefined.Types;
 using UnityAsset.NET.TypeTreeHelper;
@@ -8,7 +10,7 @@ namespace UnityAsset.NET;
 /// <summary>Projects interpreted values into the same display tree as the generated ToAssetNode method.</summary>
 internal static class NodeAssetTree
 {
-    public static AssetNode Create(object value, TypeTreeRepr schema, string name, string? typeName = null)
+    public static AssetNode Create(object value, TypeTreeRepr schema, string name, string? typeName = null, SerializedFile? sourceFile = null, bool hasRegistered = false)
     {
         if (value is PPtrRef pointer && schema.Kind == NodeKind.PPtr)
         {
@@ -30,16 +32,61 @@ internal static class NodeAssetTree
             case NodeKind.Class:
             case NodeKind.Pair:
                 var members = (object[])value;
-                for (var i = 0; i < schema.SubNodes.Length; i++)
-                    Add(result, members[i], schema.SubNodes[i]);
+                var subNodes = schema.SubNodes;
+                if (schema.TypeName == "ReferencedObject")
+                {
+                    var typeIndex = -1;
+                    foreach (var (subNode, i) in subNodes.WithIndex())
+                    {
+                        if (subNode.Name == "type") typeIndex = i;
+                        if (subNode.TypeName == "ReferencedObjectData")
+                        {
+                            var refTypeNode = NodeData.GetRefTypeNode((object[])members[typeIndex], subNodes[typeIndex].SubNodes, sourceFile);
+                            var current = new AssetNode
+                            {
+                                Name = subNode.Name,
+                                TypeName = subNode.TypeName,
+                            };
+                            result.Children.Add(current);
+                            if (refTypeNode == null) continue;
+                            var subMembers = (object[])members[i];
+                            foreach (var (refSubNode, j) in refTypeNode.SubNodes.WithIndex())
+                            {
+                                if (refSubNode.TypeName == "ManagedReferencesRegistry")
+                                {
+                                    if (hasRegistered)
+                                        continue;
+                                    hasRegistered = true;
+                                }
+                                Add(current, subMembers[j], refSubNode, sourceFile, hasRegistered);
+                            }
+                        }
+                        else
+                        {
+                            Add(result, members[i], subNode, sourceFile, hasRegistered);
+                        }
+                    }
+                    break;
+                }
+                
+                foreach (var (subNode, i) in subNodes.WithIndex())
+                {
+                    if (subNode.TypeName == "ManagedReferencesRegistry")
+                    {
+                        if (hasRegistered)
+                            continue;
+                        hasRegistered = true;
+                    }
+                    Add(result, members[i], subNode, sourceFile, hasRegistered);
+                }
                 break;
             case NodeKind.Map:
                 var pair = schema.Element;
                 foreach (var entry in (List<KeyValuePair<object, object>>)value)
                 {
                     var child = new AssetNode { Name = pair.Name, TypeName = "pair" };
-                    Add(child, entry.Key, pair.SubNodes[0]);
-                    Add(child, entry.Value, pair.SubNodes[1]);
+                    Add(child, entry.Key, pair.SubNodes[0], sourceFile, hasRegistered);
+                    Add(child, entry.Value, pair.SubNodes[1], sourceFile, hasRegistered);
                     result.Children.Add(child);
                 }
                 break;
@@ -53,7 +100,7 @@ internal static class NodeAssetTree
                     predefined.StructArray is { } expand)
                     items = expand(items, element);
                 foreach (var item in items)
-                    Add(result, item, element);
+                    Add(result, item, element, sourceFile, hasRegistered);
                 break;
             default:
                 result.Value = value;
@@ -62,6 +109,6 @@ internal static class NodeAssetTree
         return result;
     }
 
-    private static void Add(AssetNode parent, object value, TypeTreeRepr schema) =>
-        parent.Children.Add(Create(value, schema, schema.Name));
+    private static void Add(AssetNode parent, object value, TypeTreeRepr schema, SerializedFile? sourceFile = null, bool hasRegistered = false) =>
+        parent.Children.Add(Create(value, schema, schema.Name, schema.TypeName, sourceFile, hasRegistered));
 }

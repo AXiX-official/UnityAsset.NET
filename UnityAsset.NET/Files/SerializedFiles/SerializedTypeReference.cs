@@ -9,15 +9,15 @@ public class SerializedTypeReference
 
     public string Namespace = String.Empty;
     
-    public string AsmName = String.Empty;
+    public string AssemblyName = String.Empty;
     
     public SerializedTypeReference() { }
     
-    public SerializedTypeReference(string className, string nameSpace, string asmName)
+    public SerializedTypeReference(string className, string nameSpace, string assemblyName)
     {
         ClassName = className;
         Namespace = nameSpace;
-        AsmName = asmName;
+        AssemblyName = assemblyName;
     }
     
     public static SerializedTypeReference Parse(IReader reader)
@@ -39,7 +39,7 @@ public class SerializedTypeReference
     {
         writer.WriteNullTerminatedString(ClassName);
         writer.WriteNullTerminatedString(Namespace);
-        writer.WriteNullTerminatedString(AsmName);
+        writer.WriteNullTerminatedString(AssemblyName);
     }
 
     public override string ToString()
@@ -48,7 +48,7 @@ public class SerializedTypeReference
         sb.AppendLine("Serialized Type Reference:");
         sb.AppendLine($"Class Name: {ClassName}");
         sb.AppendLine($"Namespace: {Namespace}");
-        sb.AppendLine($"Assembly Name: {AsmName}");
+        sb.AppendLine($"Assembly Name: {AssemblyName}");
         return sb.ToString();
     }
 }

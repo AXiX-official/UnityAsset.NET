@@ -1,5 +1,6 @@
 using System.Text;
 using UnityAsset.NET.Enums;
+using UnityAsset.NET.Extensions;
 using UnityAsset.NET.IO;
 using UnityAsset.NET.IO.Reader;
 using static UnityAsset.NET.Enums.SerializedFileFormatVersion;
@@ -29,10 +30,19 @@ public sealed class SerializedType
         ScriptIdHash = scriptIdHash;
         TypeHash = typeHash;
         IsRefType = isRefType;
-
-        var entry = TypeTreeIntern.GetOrAdd(typeHash, nodes, typeId);
-        Nodes = entry.Nodes;
-        IsNamed = entry.Repr?.IsNamed ?? false;
+        
+        if (!isRefType)
+        {
+            var entry = TypeTreeIntern.GetOrAdd(typeHash, nodes, typeId);
+            Nodes = entry.Nodes;
+            IsNamed = entry.Repr?.IsNamed ?? false;
+        }
+        else
+        {
+            Nodes = nodes;
+            var repr = nodes[0].ToTypeTreeRepr(nodes);
+            IsNamed = repr.IsNamed;
+        }
 
         StringBufferBytes = stringBufferBytes;
         TypeDependencies = typeDependencies;
@@ -58,7 +68,7 @@ public sealed class SerializedType
         int[]? typeDependencies = null;
         SerializedTypeReference? typeReference = null;
         Hash128? typeTreeHash = null;
-        bool IsTypeTreeExtracted = false;
+        bool isTypeTreeExtracted = false;
         Hash128[] subTreeHashList = [];
         if (typeTreeEnabled)
         {
@@ -71,14 +81,14 @@ public sealed class SerializedType
                     ReadTypeTreeBlob(reader, version, out nodes, out stringBufferBytes);
                 }
 
-                if (nodes.Length == 0) IsTypeTreeExtracted = true;
+                if (nodes.Length == 0) isTypeTreeExtracted = true;
             }
             else
             {
                 ReadTypeTreeBlob(reader, version, out nodes, out stringBufferBytes);
             }
 
-            if (version >= SharedSubTreeSupport && IsTypeTreeExtracted)
+            if (version >= SharedSubTreeSupport && isTypeTreeExtracted)
             {
                 subTreeHashList = reader.ReadArray(r => new Hash128(r));
             }
@@ -93,7 +103,7 @@ public sealed class SerializedType
         }
         var ret = new SerializedType(typeId, isStrippedType, scriptTypeIndex, scriptIdHash, typeHash, isRefType, nodes, stringBufferBytes, typeDependencies, typeReference, subTreeHashList);
 
-        if (IsTypeTreeExtracted)
+        if (isTypeTreeExtracted)
         {
             if (extractedTypeTrees.TryGetValue(typeTreeHash!.Value, out var types))
             {

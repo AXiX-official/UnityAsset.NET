@@ -1,3 +1,4 @@
+using UnityAsset.NET.Files.SerializedFiles;
 using UnityAsset.NET.IO;
 using UnityAsset.NET.Types.PreDefined.Interfaces;
 using UnityAsset.NET.TypeTreeHelper;
@@ -15,11 +16,11 @@ public class MonoBehaviour : IMonoBehaviour
     /// <summary>The node tree's members, one slot per subnode of the tree, in the order the tree carries them.</summary>
     private readonly object[] _members;
 
-    public MonoBehaviour(IReader reader, TypeTreeRepr typeTree)
+    public MonoBehaviour(IReader reader, TypeTreeRepr typeTree, SerializedFile sourceFile)
     {
         _reader = reader;
         TypeTree = typeTree;
-        NodeData = new NodeData(reader, typeTree);
+        NodeData = new NodeData(reader, typeTree, sourceFile);
         _members = (object[])NodeData.Value;
     }
 

@@ -6,7 +6,7 @@ namespace UnityAsset.NET;
 
 public sealed class AssetContext
 {
-    public required Func<SerializedType, IReader, IUnityAsset> Factory { get; init; }
+    public required Func<SerializedType, IReader, SerializedFile, IUnityAsset> Factory { get; init; }
 
     public Action<Asset>? OnParsed { get; init; }
 
