@@ -8,9 +8,9 @@
         <LangVersion>latest</LangVersion>
         <IsPackable>true</IsPackable>
         <Description>Asset export utilities for UnityAsset.NET.</Description>
-        <Version>0.1.0</Version>
-        <AssemblyVersion>0.1.0</AssemblyVersion>
-        <FileVersion>0.1.0</FileVersion>
+        <Version>0.1.1</Version>
+        <AssemblyVersion>0.1.1</AssemblyVersion>
+        <FileVersion>0.1.1</FileVersion>
         <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
     </PropertyGroup>
 
