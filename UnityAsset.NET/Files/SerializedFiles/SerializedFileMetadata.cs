@@ -145,6 +145,17 @@ public sealed class SerializedFileMetadata
                 throw new NullReferenceException("RefTypes is null");
             writer.WriteArrayWithCount(RefTypes, (d, type) => type.Serialize(d, version, TypeTreeEnabled, true));
         }
+
+        // TODO:
+        /*if (version >= SerializedFileFormatVersion.SharedSubTreeSupport)
+        {
+            var sharedSubtreeTypes = Types.Where(t => t.SubTreeHashList.Length != 0).ToArray();
+            writer.WriteInt32(sharedSubtreeTypes.Length);
+            foreach (var type in sharedSubtreeTypes)
+            {
+                
+            }
+        }*/
         writer.WriteNullTerminatedString(UserInformation);
     }
     public override string ToString()

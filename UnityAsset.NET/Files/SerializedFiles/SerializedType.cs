@@ -3,6 +3,7 @@ using UnityAsset.NET.Enums;
 using UnityAsset.NET.Extensions;
 using UnityAsset.NET.IO;
 using UnityAsset.NET.IO.Reader;
+using UnityAsset.NET.IO.Writer;
 using static UnityAsset.NET.Enums.SerializedFileFormatVersion;
 
 namespace UnityAsset.NET.Files.SerializedFiles;
@@ -14,6 +15,7 @@ public sealed class SerializedType
     public Int16 ScriptTypeIndex;
     public Hash128? ScriptIdHash;
     public Hash128 TypeHash;
+    public Hash128? TypeTreeHash;
     public bool IsRefType;
     public TypeTreeNode[] Nodes;
     public byte[]? StringBufferBytes;
@@ -22,7 +24,7 @@ public sealed class SerializedType
     public bool IsNamed;
     public Hash128[] SubTreeHashList;
 
-    public SerializedType(Int32 typeId, bool isStrippedType, Int16 scriptTypeIndex, Hash128? scriptIdHash, Hash128 typeHash, bool isRefType, TypeTreeNode[] nodes, byte[]? stringBufferBytes, int[]? typeDependencies, SerializedTypeReference? typeReference, Hash128[] subTreeHashList)
+    public SerializedType(Int32 typeId, bool isStrippedType, Int16 scriptTypeIndex, Hash128? scriptIdHash, Hash128 typeHash, bool isRefType, TypeTreeNode[] nodes, byte[]? stringBufferBytes, int[]? typeDependencies, SerializedTypeReference? typeReference, Hash128[] subTreeHashList, Hash128? typeTreeHash)
     {
         TypeID = typeId;
         IsStrippedType = isStrippedType;
@@ -48,6 +50,7 @@ public sealed class SerializedType
         TypeDependencies = typeDependencies;
         TypeReference = typeReference;
         
+        TypeTreeHash = typeTreeHash;
         SubTreeHashList = subTreeHashList;
     }
 
@@ -101,7 +104,7 @@ public sealed class SerializedType
                     typeDependencies = reader.ReadArray(r => r.ReadInt32());
             }
         }
-        var ret = new SerializedType(typeId, isStrippedType, scriptTypeIndex, scriptIdHash, typeHash, isRefType, nodes, stringBufferBytes, typeDependencies, typeReference, subTreeHashList);
+        var ret = new SerializedType(typeId, isStrippedType, scriptTypeIndex, scriptIdHash, typeHash, isRefType, nodes, stringBufferBytes, typeDependencies, typeReference, subTreeHashList, typeTreeHash);
 
         if (isTypeTreeExtracted)
         {
@@ -178,17 +181,33 @@ public sealed class SerializedType
         writer.WriteBoolean(IsStrippedType);
         writer.WriteInt16(ScriptTypeIndex);
         if ((version >= RefactorTypeData && TypeID == (int)AssetClassID.MonoBehaviour) ||
-            (isRefType && ScriptTypeIndex > 0))
+            (isRefType && ScriptTypeIndex >= 0))
             ScriptIdHash?.Serialize(writer);
         TypeHash.Serialize(writer);
+        bool isTypeTreeExtracted = false;
         if (typeTreeEnabled)
         {
-            if (Nodes == null || StringBufferBytes == null)
-                throw new NullReferenceException("Nodes or StringBufferBytes is null");
-            writer.WriteInt32(Nodes.Length);
-            writer.WriteInt32(StringBufferBytes.Length);
-            writer.WriteArray(Nodes, (w, node) => node.Serialize(w));
-            writer.WriteBytes(StringBufferBytes);
+            if (version >= ExtractedTypeTreeSupport)
+            {
+                TypeTreeHash!.Value.Serialize(writer);
+                var tmpStream = new MemoryStream();
+                var tmpWriter = new CustomStreamWriter(tmpStream);
+                WriteTypeTreeBlob(tmpWriter, version);
+                writer.WriteInt32(checked((int)tmpStream.Position));
+                tmpStream.Seek(0, SeekOrigin.Begin);
+                writer.WriteStream(tmpStream);
+                
+                if (Nodes.Length == 0) isTypeTreeExtracted = true;
+            }
+            else
+            {
+                WriteTypeTreeBlob(writer, version);
+            }
+            if (version >= SharedSubTreeSupport && isTypeTreeExtracted)
+            {
+                writer.WriteArrayWithCount(SubTreeHashList, (w, i) => i.Serialize(w));
+            }
+            
             if (version >= StoresTypeDependencies)
             {
                 if (!isRefType && TypeDependencies != null)
@@ -199,6 +218,24 @@ public sealed class SerializedType
                     throw new NullReferenceException($"{(isRefType ? "TypeReference" : "TypeDependencies")} is null");
             }
         }
+    }
+
+    internal void WriteTypeTreeBlob(IWriter writer, SerializedFileFormatVersion version)
+    {
+        if (Nodes == null || StringBufferBytes == null)
+            throw new NullReferenceException("Nodes or StringBufferBytes is null");
+        if (version >= ExtractedTypeTreeSupport)
+            WriteTypeTreeHeader(writer, version);
+        writer.WriteInt32(Nodes.Length);
+        writer.WriteInt32(StringBufferBytes.Length);
+        writer.WriteArray(Nodes, (w, node) => node.Serialize(w));
+        writer.WriteBytes(StringBufferBytes);
+    }
+
+    private static void WriteTypeTreeHeader(IWriter writer, SerializedFileFormatVersion version)
+    {
+        writer.WriteInt32(0x7474686d); // tthm
+        writer.WriteInt32((int)version);
     }
 
     public override string ToString()

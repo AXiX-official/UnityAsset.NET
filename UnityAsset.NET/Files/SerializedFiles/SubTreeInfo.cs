@@ -21,4 +21,9 @@ public class SubTreeInfo
         var subTreeDependencies = reader.ReadArray(r => new Hash128(r));
         return new SubTreeInfo(nodes, subTreeDependencies);
     }
+
+    public void Serialize(IWriter writer, SerializedFileFormatVersion version)
+    {
+        throw new NotImplementedException();
+    }
 }
