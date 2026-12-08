@@ -352,26 +352,16 @@ public class NodeData
     private static T[] ReadCsharpPrimArray<T>(IReader reader, TypeTreeRepr element, int count, int elementSize)
         where T : unmanaged
     {
-        // Known element width, so this is the exact bound and it runs before the multiply below.
-        ArrayBounds.Elements(reader, count, elementSize, "vector");
         if (count == 0) return Array.Empty<T>();
-
-        // An element that is padded on its own cannot be copied in bulk: read them one at a time, as the node path did.
-        if (element.RequiresAlign)
-        {
-            var aligned = new T[count];
-            for (var index = 0; index < count; index++) aligned[index] = (T)ReadValue(reader, element);
-            return aligned;
-        }
-
-        var byteCount = (long)count * elementSize;
-        if (byteCount > int.MaxValue)
-            throw new InvalidDataException(
-                $"A vector of {count} × {elementSize} byte(s) is {byteCount} bytes, more than one read can span " +
-                $"(at position {reader.Position}).");
-
-        var values = MemoryMarshal.Cast<byte, T>(reader.ReadSpan((int)byteCount)).ToArray();
-        if (NeedsSwap(reader.Endian)) SwapEndianness(values.AsSpan(), elementSize);
+        
+        if (!element.RequiresAlign) return reader.ReadArrayBlock<T>(count);
+        
+        ArrayBounds.Elements(reader, count, elementSize, "vector");
+        
+        var values = new T[count];
+        for (var index = 0; index < count; index++) 
+            values[index] = (T)ReadValue(reader, element);
+        
         return values;
     }
 
@@ -417,14 +407,6 @@ public class NodeData
 
     private static bool NeedsSwap(Endianness endian) =>
         (endian == Endianness.BigEndian) != !BitConverter.IsLittleEndian;
-
-    private static void SwapEndianness<T>(Span<T> values, int elementSize) where T : unmanaged
-    {
-        var bytes = MemoryMarshal.AsBytes(values);
-        for (var offset = 0; offset < bytes.Length; offset += elementSize)
-            for (int left = offset, right = offset + elementSize - 1; left < right; left++, right--)
-                (bytes[left], bytes[right]) = (bytes[right], bytes[left]);
-    }
     
     public static void WriteValue(IWriter writer, TypeTreeRepr current, object value, SerializedFile? sourceFile = null, bool hasRegistered = false)
     {

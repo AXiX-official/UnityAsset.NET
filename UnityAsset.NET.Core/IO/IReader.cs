@@ -169,24 +169,20 @@ namespace UnityAsset.NET.IO
         /// </summary>
         public T[] ReadArrayBlock<T>(int count) where T : unmanaged
         {
-            var elementSize = Unsafe.SizeOf<T>();
-            ArrayBounds.Elements(this, count, elementSize, "vector");
             if (count == 0)
                 return Array.Empty<T>();
+
+            var elementSize = Unsafe.SizeOf<T>();
+            ArrayBounds.Elements(this, count, elementSize, "vector");
+            
 
             var byteCount = (long)count * elementSize;
             if (byteCount > int.MaxValue)
                 throw new InvalidDataException(
                     $"A vector of {count} × {elementSize} byte(s) is {byteCount} bytes, more than one read can span.");
 
-            var bytes = ReadSpan((int)byteCount);
-            var values = MemoryMarshal.Cast<byte, T>(bytes).ToArray();
-
-            // A short read must fail the way the element-by-element path does, instead of silently returning a
-            // truncated vector and shifting every following field.
-            if (values.Length != count)
-                throw new EndOfStreamException(
-                    $"A vector of {count} elements needs {byteCount} bytes, but only {bytes.Length} are left.");
+            var values = new T[count];
+            ReadExactly(MemoryMarshal.AsBytes(values.AsSpan()));
 
             if ((Endian == Endianness.BigEndian) != !BitConverter.IsLittleEndian)
                 ElementSwap.Reverse(values.AsSpan(), elementSize);
