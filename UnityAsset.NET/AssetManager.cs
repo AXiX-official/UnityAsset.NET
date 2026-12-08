@@ -356,14 +356,14 @@ public class AssetManager : IUnitySession, IDisposable
             var unityVersion = file.Metadata.UnityVersion;
             var typeTreeEnabled = file.Metadata.TypeTreeEnabled;
 
-            foreach (var type in file.Metadata.Types) //.Concat(file.Metadata.RefTypes ?? []))
+            foreach (var type in file.Metadata.Types)
             {
                 if (catalog.ContainsKey(type.TypeHash))
                     continue;
 
                 var typeName = ((AssetClassID)type.TypeID).ToString();
 
-                if (typeTreeEnabled && type.Nodes?.Length > 0)
+                if (typeTreeEnabled && type.Nodes.Length > 0)
                 {
                     var repr = TypeTreeIntern.TryGet(type.TypeHash, out var entry) && entry.Repr is { } internedRepr
                         ? internedRepr

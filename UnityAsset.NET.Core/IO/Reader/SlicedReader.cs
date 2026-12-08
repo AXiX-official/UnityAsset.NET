@@ -140,18 +140,24 @@ namespace UnityAsset.NET.IO.Reader
 
         public SlicedReader(IReaderProvider readerProvider, ulong start, ulong length,
             Endianness endian = Endianness.BigEndian)
+            : this(readerProvider.CreateReader(endian), start, length) { }
+
+        public SlicedReader(IReader reader, ulong start, ulong length)
         {
             if (start > long.MaxValue)
                 throw new ArgumentOutOfRangeException(nameof(start));
             if (length > long.MaxValue - start)
                 throw new ArgumentOutOfRangeException(nameof(length));
-            BaseReader = readerProvider.CreateReader(endian);
+            BaseReader = reader;
             _offset = start;
             Length = (long)length;
             if (start > (ulong)BaseReader.Length || length > (ulong)BaseReader.Length - start)
                 throw new ArgumentOutOfRangeException(nameof(length),
                     $"Slice [{start}, {start + length}) does not fit in a reader of length {BaseReader.Length}.");
-            if (BaseReader is CustomFileReader fileReader)
+            var underlying = BaseReader;
+            while (underlying is SlicedReader slice)
+                underlying = slice.BaseReader;
+            if (underlying is CustomFileReader fileReader)
                 fileReader.LimitWindowSize(length);
             BaseReader.Position = (long)_offset;
         }
