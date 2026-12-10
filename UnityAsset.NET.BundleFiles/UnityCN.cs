@@ -247,7 +247,7 @@ namespace UnityAsset.NET.BundleFiles
                     var matchLength = token & 0xF;
                     if (literalLength != 0xF)
                     {
-                        if (t + 0x10 <= targetEnd)
+                        if (t + 0x10 <= targetEnd  && s + 0x10 <= sourceEnd)
                         {
                             #if NETSTANDARD2_1
                             *(Int64*)t = *(Int64*)s;
@@ -351,10 +351,9 @@ namespace UnityAsset.NET.BundleFiles
                      + _subPtr[((index >> 2) & 3) + 4]
                      + _subPtr[((index >> 4) & 3) + 8]
                      + _subPtr[((byte)index >> 6) + 12];
-            *p = _isIndexSpecial
+            return _isIndexSpecial
                 ? (byte)(((b & 0xF) - mb) & 0xF | ((b >> 4) - mb) << 4)
                 : (byte)((_indexPtr[b & 0xF] - mb) & 0xF | (_indexPtr[b >> 4] - mb) << 4);
-            return *p;
         }
 
         private int EncryptByte(Span<byte> bytes, ref int offset, ref int index)
