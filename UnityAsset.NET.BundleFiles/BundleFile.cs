@@ -81,8 +81,9 @@ namespace UnityAsset.NET.BundleFiles
             }
 
             var compressionType = (CompressionType)(header.Flags & ArchiveFlags.CompressionTypeMask);
-            MemoryReader blocksInfoUncompressedData = new MemoryReader((int)header.UncompressedBlocksInfoSize);
-            Compression.DecompressToBytes(blocksInfoBytes, blocksInfoUncompressedData.AsWritableSpan, compressionType);
+            var blocksInfoUncompressed = new byte[(int)header.UncompressedBlocksInfoSize];
+            Compression.DecompressToBytes(blocksInfoBytes, blocksInfoUncompressed, compressionType);
+            var blocksInfoUncompressedData = new MemoryReader(blocksInfoUncompressed);
             var dataInfo = BlocksAndDirectoryInfo.Parse(blocksInfoUncompressedData);
             if (dataInfo.BlocksInfo.Any(blockInfo => blockInfo.UncompressedSize > int.MaxValue))
             {

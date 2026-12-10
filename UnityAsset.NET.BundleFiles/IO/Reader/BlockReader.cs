@@ -222,7 +222,7 @@ namespace UnityAsset.NET.IO.Reader
                 }
                 else
                 {
-                    Compression.DecompressToBytes(compressedSpan, uncompressedSpan, block.CompressionType);
+                    Compression.DecompressToBytes(compressedBuffer, uncompressedBuffer, block.CompressionType);
                 }
 
                 return uncompressedBuffer;
