@@ -33,3 +33,11 @@ public interface IVirtualFile : ISeek
         if (count > (uint)bufferLength - offset) throw new ArgumentOutOfRangeException(nameof(count));
     }
 }
+
+/// <summary>
+/// All data are in a managed buffer
+/// </summary>
+public interface IInMemoryFile : IVirtualFile
+{
+    ReadOnlyMemory<byte> Content { get; }
+}

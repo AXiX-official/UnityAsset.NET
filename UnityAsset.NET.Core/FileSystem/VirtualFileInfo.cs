@@ -39,7 +39,14 @@ public sealed class SliceFileInfo : DecoratedFileInfo, IReaderRangeProvider
     public long Offset { get; }
     public override long Length { get; }
     public override FileType FileType => FileType.Unknown;
-    public override IVirtualFile GetFile() => new SliceFile(Source.GetFile(), Offset, Length);
+    public override IVirtualFile GetFile()
+    {
+        var source = Source.GetFile();
+        if (source is IInMemoryFile inMem && (ulong)Offset + (ulong)Length <= (ulong)inMem.Content.Length)
+            return new InMemorySlice(inMem.Content.Slice((int)Offset, (int)Length));
+
+        return new SliceFile(source, Offset, Length);
+    }
 
     public bool TryGetReadRange(ulong offset, ulong length, out ReaderRange range)
     {

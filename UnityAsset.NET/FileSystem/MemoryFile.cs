@@ -1,11 +1,12 @@
 namespace UnityAsset.NET.FileSystem;
 
-public sealed class MemoryFile : IVirtualFile
+public sealed class MemoryFile : IInMemoryFile
 {
     private readonly ReadOnlyMemory<byte> _data;
     private long _position;
     public MemoryFile(ReadOnlyMemory<byte> data) => _data = data;
     public long Length => _data.Length;
+    public ReadOnlyMemory<byte> Content => _data;
     public long Position
     {
         get => _position;

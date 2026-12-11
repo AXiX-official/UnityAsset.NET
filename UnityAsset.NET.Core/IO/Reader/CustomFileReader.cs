@@ -9,44 +9,63 @@ namespace UnityAsset.NET.IO.Reader
     {
         private readonly IVirtualFile _data;
 
-        private byte[] _buffer = [];
+        // If the source implements IInMemoryFile, _window aliases the source's content
+        // Otherwise, _storage is allocated lazily on first use and _window is backed by it.
+        private ReadOnlyMemory<byte> _window = ReadOnlyMemory<byte>.Empty;
+        private byte[]? _storage;
         private int _windowCapacity;
         private uint _bufferPos;
         private uint _bufferSize;
         private long _bufferStart;
         private ulong BufferRemaining => _bufferSize - _bufferPos;
+        private readonly bool _sourceInMem;
 
         public CustomFileReader(IVirtualFileInfo fileInfo, Endianness endian = Endianness.BigEndian, int bufferSize = 8192)
         {
             var cursor = fileInfo.GetFile();
             if (bufferSize <= 0) throw new ArgumentOutOfRangeException(nameof(bufferSize));
             _data = cursor;
-            _bufferStart = cursor.Position;
             Endian = endian;
 
             _windowCapacity = bufferSize;
+            if (cursor is IInMemoryFile inMem)
+            {
+                _sourceInMem = true;
+                _window = inMem.Content;
+                _bufferStart = 0;
+                _bufferPos = checked((uint)cursor.Position);
+                _bufferSize = checked((uint)inMem.Content.Length);
+                _windowCapacity = int.MaxValue;
+            }
+            else
+            {
+                _bufferStart = cursor.Position;
+            }
         }
         
         // A slice knows its whole payload before the first refill. Its cursor never needs a larger window.
         internal void LimitWindowSize(ulong length)
         {
             if (length == 0) throw new ArgumentOutOfRangeException(nameof(length), "Slice length must be positive.");
+            if (_sourceInMem) return;
             _windowCapacity = checked((int)Math.Min(length, (ulong)_windowCapacity));
         }
         
         private bool TryFillBuffer()
         {
-            if (_buffer.Length == 0)
-                _buffer = new byte[_windowCapacity];
+            if (_sourceInMem) return false;
+            
+            if (_storage is null)
+            {
+                _storage = new byte[_windowCapacity];
+                _window = _storage;
+            }
             _bufferStart = Position;
             _bufferPos = 0;
             _bufferSize = 0;
             _data.Position = _bufferStart;
-            _bufferSize = _data.Read(_buffer, 0, (uint)_buffer.Length);
-            if (_bufferSize == 0)
-            {
-                return false;
-            }
+            _bufferSize = _data.Read(_storage, 0, (uint)_storage.Length);
+            if (_bufferSize == 0) return false;
 
             return true;
         }
@@ -104,12 +123,23 @@ namespace UnityAsset.NET.IO.Reader
             if (count == 0)
                 return 0;
 
+            if (count >= _windowCapacity)
+            {
+                var position = _bufferStart + _bufferPos;
+                _data.Position = position;
+                var direct = (int)_data.Read(buffer, (uint)offset, (uint)count);
+                _bufferStart = position + direct;
+                _bufferPos = 0;
+                _bufferSize = 0;
+                return direct;
+            }
+            
             var end = offset + count;
             var written = 0;
             while (offset + written < end && EnsureWindow())
             {
                 var toCopy = Math.Min(end - (offset + written), (int)BufferRemaining);
-                _buffer.AsSpan((int)_bufferPos, toCopy).CopyTo(buffer.Slice(offset + written, toCopy));
+                _window.Span.Slice((int)_bufferPos, toCopy).CopyTo(buffer.Slice(offset + written, toCopy));
                 Position += (uint)toCopy;
                 written += toCopy;
             }
@@ -134,7 +164,7 @@ namespace UnityAsset.NET.IO.Reader
                 FillBuffer();
             }
 
-            return _buffer[_bufferPos++];
+            return _window.Span[(int)_bufferPos++];
         }
 
         public byte[] ReadBytes(int count)
@@ -147,12 +177,24 @@ namespace UnityAsset.NET.IO.Reader
             ((IReader)this).ReadExactly(bytes);
             return bytes;
         }
+        
+        public ReadOnlySpan<byte> ReadSpan(int count)
+        {
+            if (count < 0)
+                throw new ArgumentOutOfRangeException(nameof(count), "Count must be non-negative.");
+            if ((ulong)count > BufferRemaining)
+                return ReadBytes(count);
+            
+            var span = _window.Span.Slice((int)_bufferPos, count);
+            Position += count;
+            return span;
+        }
 
         public short ReadInt16()
         {
             if (BufferRemaining >= 2)
             {
-                var span = _buffer.AsSpan((int)_bufferPos, 2);
+                var span = _window.Span.Slice((int)_bufferPos, 2);
                 _bufferPos += 2;
 
                 return Endian == Endianness.BigEndian
@@ -171,7 +213,7 @@ namespace UnityAsset.NET.IO.Reader
         {
             if (BufferRemaining >= 2)
             {
-                var span = _buffer.AsSpan((int)_bufferPos, 2);
+                var span = _window.Span.Slice((int)_bufferPos, 2);
                 _bufferPos += 2;
 
                 return Endian == Endianness.BigEndian
@@ -190,7 +232,7 @@ namespace UnityAsset.NET.IO.Reader
         {
             if (BufferRemaining >= 4)
             {
-                var span = _buffer.AsSpan((int)_bufferPos, 4);
+                var span = _window.Span.Slice((int)_bufferPos, 4);
                 _bufferPos += 4;
 
                 return Endian == Endianness.BigEndian
@@ -209,7 +251,7 @@ namespace UnityAsset.NET.IO.Reader
         {
             if (BufferRemaining >= 4)
             {
-                var span = _buffer.AsSpan((int)_bufferPos, 4);
+                var span = _window.Span.Slice((int)_bufferPos, 4);
                 _bufferPos += 4;
 
                 return Endian == Endianness.BigEndian
@@ -228,7 +270,7 @@ namespace UnityAsset.NET.IO.Reader
         {
             if (BufferRemaining >= 8)
             {
-                var span = _buffer.AsSpan((int)_bufferPos, 8);
+                var span = _window.Span.Slice((int)_bufferPos, 8);
                 _bufferPos += 8;
 
                 return Endian == Endianness.BigEndian
@@ -247,7 +289,7 @@ namespace UnityAsset.NET.IO.Reader
         {
             if (BufferRemaining >= 8)
             {
-                var span = _buffer.AsSpan((int)_bufferPos, 8);
+                var span = _window.Span.Slice((int)_bufferPos, 8);
                 _bufferPos += 8;
 
                 return Endian == Endianness.BigEndian
@@ -266,7 +308,7 @@ namespace UnityAsset.NET.IO.Reader
         {
             if (BufferRemaining >= 4)
             {
-                var span = _buffer.AsSpan((int)_bufferPos, 4);
+                var span = _window.Span.Slice((int)_bufferPos, 4);
                 _bufferPos += 4;
 
                 #if NETSTANDARD2_1
@@ -299,7 +341,7 @@ namespace UnityAsset.NET.IO.Reader
         {
             if (BufferRemaining >= 8)
             {
-                var span = _buffer.AsSpan((int)_bufferPos, 8);
+                var span = _window.Span.Slice((int)_bufferPos, 8);
                 _bufferPos += 8;
 
                 #if NETSTANDARD2_1
@@ -331,31 +373,51 @@ namespace UnityAsset.NET.IO.Reader
         public bool TryReadNullTerminatedString([NotNullWhen(true)] out string? result, int maxlength = int.MaxValue)
         {
             result = null;
-
-            using var ms = new MemoryStream();
             int scanned = 0;
+            
+            if (BufferRemaining == 0)
+                FillBuffer();
+            
+            int scanLen = Math.Min(maxlength, (int)BufferRemaining);
+            if (scanLen == 0)
+                return false;
+            
+            var span = _window.Span.Slice((int)_bufferPos, scanLen);
+            int nullIndex = span.IndexOf((byte)0);
+            
+            if (nullIndex >= 0)
+            {
+                result = Encoding.UTF8.GetString(span.Slice(0, nullIndex));
+                _bufferPos += (uint)(nullIndex + 1);
+                return true;
+            }
+            
+            return TryReadNullTerminatedStringSlow(span, maxlength, scanned, out result);
+        }
 
+        private bool TryReadNullTerminatedStringSlow(ReadOnlySpan<byte> firstSegment, int maxlength, int scanned,
+            [NotNullWhen(true)] out string? result)
+        {
+            result = null;
+            using var ms = new MemoryStream(firstSegment.Length * 2);
+            ms.Write(firstSegment);
+            _bufferPos += (uint)firstSegment.Length;
+            scanned += firstSegment.Length;
+            
             while (scanned < maxlength)
             {
                 if (BufferRemaining == 0)
                     FillBuffer();
                 
                 int scanLen = Math.Min(maxlength - scanned, (int)BufferRemaining);
-                
                 if (scanLen == 0)
                     return false;
                 
-                var span = _buffer.AsSpan((int)_bufferPos, scanLen);
+                var span = _window.Span.Slice((int)_bufferPos, scanLen);
                 int nullIndex = span.IndexOf((byte)0);
                 
                 if (nullIndex >= 0)
                 {
-                    if (ms.Length == 0)
-                    {
-                        result = Encoding.UTF8.GetString(span.Slice(0, nullIndex));
-                        _bufferPos += (uint)(nullIndex + 1);
-                        return true;
-                    }
                     ms.Write(span.Slice(0, nullIndex));
                     _bufferPos += (uint)(nullIndex + 1);
                     result = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
@@ -366,7 +428,7 @@ namespace UnityAsset.NET.IO.Reader
                 _bufferPos += (uint)scanLen;
                 scanned += scanLen;
             }
-            
+
             return false;
         }
 

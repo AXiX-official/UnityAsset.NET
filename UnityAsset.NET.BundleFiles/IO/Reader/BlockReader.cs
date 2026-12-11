@@ -222,7 +222,8 @@ namespace UnityAsset.NET.IO.Reader
                 }
                 else
                 {
-                    Compression.DecompressToBytes(compressedBuffer, uncompressedBuffer, block.CompressionType);
+                    Compression.DecompressToBytes(compressedBuffer, 0, (int)block.CompressedSize,
+                        uncompressedBuffer, 0, (int)block.UncompressedSize, block.CompressionType);
                 }
 
                 return uncompressedBuffer;
@@ -545,41 +546,59 @@ namespace UnityAsset.NET.IO.Reader
             
             result = null;
             
-            using var ms = new MemoryStream();
             int scanned = 0;
-
+            
+            int scanLen = Math.Min(maxlength, (int)BufferRemaining);
+            if (scanLen == 0)
+                return false;
+            
+            var span = _buffer.AsSpan((int)BufferPos, scanLen);
+            int nullIndex = span.IndexOf((byte)0);
+            
+            if (nullIndex >= 0)
+            {
+                result = Encoding.UTF8.GetString(span.Slice(0, nullIndex));
+                Position += (uint)(nullIndex + 1);
+                return true;
+            }
+            
+            return TryReadNullTerminatedStringSlow(span, maxlength, scanned, out result);
+        }
+        
+        private bool TryReadNullTerminatedStringSlow(ReadOnlySpan<byte> firstSegment, int maxlength, int scanned,
+            [NotNullWhen(true)] out string? result)
+        {
+            result = null;
+            using var ms = new MemoryStream(firstSegment.Length * 2);
+            ms.Write(firstSegment);
+            Position += (uint)firstSegment.Length;
+            scanned += firstSegment.Length;
+            
             while (scanned < maxlength)
             {
+                if (BufferRemaining == 0)
+                    EnsureBlockLoaded(Position);
+                
                 int scanLen = Math.Min(maxlength - scanned, (int)BufferRemaining);
-            
                 if (scanLen == 0)
                     return false;
-            
+                
                 var span = _buffer.AsSpan((int)BufferPos, scanLen);
                 int nullIndex = span.IndexOf((byte)0);
-            
+                
                 if (nullIndex >= 0)
                 {
-                    if (ms.Length == 0)
-                    {
-                        result = Encoding.UTF8.GetString(span.Slice(0, nullIndex));
-                        Position += (uint)(nullIndex + 1);
-                        return true;
-                    }
                     ms.Write(span.Slice(0, nullIndex));
                     Position += (uint)(nullIndex + 1);
                     result = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
                     return true;
                 }
-            
+                
                 ms.Write(span);
                 Position += (uint)scanLen;
                 scanned += scanLen;
-            
-                if (BufferRemaining == 0)
-                    EnsureBlockLoaded(Position);
             }
-        
+
             return false;
         }
 

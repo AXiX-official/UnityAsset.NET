@@ -84,10 +84,10 @@ internal sealed class ZipEntryStorage : IDisposable
         lock (_gate)
         {
             ThrowIfDisposed();
-            IVirtualFile cursor = _data is { } bytes
-                ? new MemoryFile(bytes)
-                : new DirectFile(_handle!, 0, Length);
-            return new StorageCursor(this, cursor);
+            if (_data is { } bytes)
+                return new InMemStorageCursor(this, bytes);
+
+            return new StorageCursor(this, new DirectFile(_handle!, 0, Length));
         }
     }
 
@@ -126,6 +126,39 @@ internal sealed class ZipEntryStorage : IDisposable
             {
                 owner.ThrowIfDisposed();
                 return cursor.Read(buffer, offset, count);
+            }
+        }
+    }
+    
+    private sealed class InMemStorageCursor(ZipEntryStorage owner, byte[] data) : IInMemoryFile
+    {
+        private long _position;
+        public long Length => data.LongLength;
+        public ReadOnlyMemory<byte> Content => data;
+        public long Position
+        {
+            get { lock (owner._gate) { owner.ThrowIfDisposed(); return _position; } }
+            set
+            {
+                lock (owner._gate)
+                {
+                    owner.ThrowIfDisposed();
+                    if (value < 0 || value > Length) throw new ArgumentOutOfRangeException(nameof(value));
+                    _position = value;
+                }
+            }
+        }
+
+        public uint Read(Span<byte> buffer, uint offset, uint count)
+        {
+            lock (owner._gate)
+            {
+                owner.ThrowIfDisposed();
+                IVirtualFile.ValidateRead(buffer.Length, offset, count);
+                var length = (int)Math.Min(count, Length - _position);
+                data.AsSpan((int)_position, length).CopyTo(buffer.Slice((int)offset, length));
+                _position += length;
+                return (uint)length;
             }
         }
     }

@@ -42,3 +42,34 @@ public sealed class SliceFile : IVirtualFile
         if (length < 0 || length > sourceLength - offset) throw new ArgumentOutOfRangeException(nameof(length));
     }
 }
+
+internal sealed class InMemorySlice : IInMemoryFile
+{
+    private readonly ReadOnlyMemory<byte> _content;
+    private long _position;
+
+    public InMemorySlice(ReadOnlyMemory<byte> content) => _content = content;
+
+    public ReadOnlyMemory<byte> Content => _content;
+
+    public long Length => _content.Length;
+
+    public long Position
+    {
+        get => _position;
+        set
+        {
+            if (value < 0 || value > Length) throw new ArgumentOutOfRangeException(nameof(value));
+            _position = value;
+        }
+    }
+
+    public uint Read(Span<byte> buffer, uint offset, uint count)
+    {
+        IVirtualFile.ValidateRead(buffer.Length, offset, count);
+        var length = (int)Math.Min(count, Length - _position);
+        _content.Span.Slice((int)_position, length).CopyTo(buffer.Slice((int)offset, length));
+        _position += length;
+        return (uint)length;
+    }
+}
