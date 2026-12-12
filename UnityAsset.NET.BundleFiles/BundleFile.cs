@@ -1,4 +1,5 @@
 using System.Text;
+using UnityAsset.NET.Extensions;
 using UnityAsset.NET.Files;
 using UnityAsset.NET.FileSystem;
 using UnityAsset.NET.IO;
@@ -170,6 +171,27 @@ namespace UnityAsset.NET.BundleFiles
 
             blockWriter.Finish();
             using var blockStream = blockWriter.GetDataStream();
+            
+            if (unityCnKey != null && UnityCnInfo != null && blockStream is MemoryStream rawBlocks)
+            {
+                if (!rawBlocks.TryGetBuffer(out var buffer))
+                    throw new NotSupportedException("the block stream does not expose its buffer");
+                
+                var blocks = buffer.AsSpan(0, checked((int)rawBlocks.Length));
+                var position = 0;
+                foreach (var (block, index) in blockWriter.BlockInfos.WithIndex())
+                {
+                    var size = (int)block.CompressedSize;
+                    if (position + size > blocks.Length)
+                        throw new InvalidDataException($"Block {index} runs past the block stream.");
+
+                    var compression = (CompressionType)(block.Flags & StorageBlockFlags.CompressionTypeMask);
+                    if (compression is CompressionType.Lz4 or CompressionType.Lz4HC)
+                        UnityCnInfo.EncryptBlock(blocks.Slice(position, size), size, index);
+
+                    position += size;
+                }
+            }
 
             var dataInfo = new BlocksAndDirectoryInfo(DataInfo.UncompressedDataHash, blockWriter.BlockInfos.ToArray(),
                 directoryInfo.ToArray());
