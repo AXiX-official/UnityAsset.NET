@@ -65,13 +65,16 @@ public sealed class SerializedFileHeader
         {
             header = Parse(reader);
         }
-        catch (Exception e)
+        catch
         {
             return false;
         }
         
         if (header.MetadataSize > header.FileSize || header.DataOffset > header.FileSize)
             return false;
+        
+        if (!Enum.IsDefined(typeof(SerializedFileFormatVersion), header.Version))
+            return  false;
         
         return true;
     }
