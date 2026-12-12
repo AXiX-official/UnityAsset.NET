@@ -12,7 +12,7 @@ namespace UnityAsset.NET.IO.Writer
         protected readonly int ChunkSize;
         protected Stream Stream;
         private bool _finished;
-        public readonly List<StorageBlockInfo> BlockInfos = new List<StorageBlockInfo>();
+        public readonly List<StorageBlockInfo> BlockInfos = new();
         private long _alignBeginOffset;
 
         protected BlockStreamWriter(CompressionType compressionType, int chunkSize)
@@ -23,9 +23,13 @@ namespace UnityAsset.NET.IO.Writer
             Endian = Endianness.BigEndian;
         }
 
-        public static BlockStreamWriter GetBlockWriter(CompressionType compressionType)
+        public static BlockStreamWriter GetBlockWriter(CompressionType compressionType, int? chunkSize = null)
         {
-            var defaultChunkSize = compressionType == CompressionType.Lzma ? Int32.MaxValue : Setting.DefaultChunkSize;
+            if (chunkSize is <= 0)
+                throw new ArgumentOutOfRangeException(nameof(chunkSize), "A block size must be positive.");
+
+            var defaultChunkSize = chunkSize
+                                   ?? (compressionType == CompressionType.Lzma ? Int32.MaxValue : Setting.DefaultChunkSize);
             return compressionType switch
             {
                 CompressionType.None => new NoneCompressionBlockStreamWriter(compressionType, defaultChunkSize),

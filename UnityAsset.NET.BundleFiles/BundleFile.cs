@@ -139,15 +139,17 @@ namespace UnityAsset.NET.BundleFiles
         }
 
         public void Serialize(string path, CompressionType infoPacker = CompressionType.Lz4HC,
-            CompressionType dataPacker = CompressionType.Lz4HC, string? unityCnKey = null)
+            CompressionType dataPacker = CompressionType.Lz4HC, string? unityCnKey = null, int? dataChunkSize = null,
+            string? declaredRevision = null)
         {
             using var output = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
             var writer = new CustomStreamWriter(output, leaveOpen: false);
-            Serialize(writer, infoPacker, dataPacker, unityCnKey);
+            Serialize(writer, infoPacker, dataPacker, unityCnKey, dataChunkSize, declaredRevision);
         }
 
         public void Serialize(IWriter writer, CompressionType infoPacker = CompressionType.Lz4HC,
-            CompressionType dataPacker = CompressionType.Lz4HC, string? unityCnKey = null)
+            CompressionType dataPacker = CompressionType.Lz4HC, string? unityCnKey = null, int? dataChunkSize = null,
+            string? declaredRevision = null)
         {
             if (Header == null || DataInfo == null || Files == null)
                 throw new NullReferenceException("BundleFile has not read completely.");
@@ -157,7 +159,7 @@ namespace UnityAsset.NET.BundleFiles
                 throw new Exception(
                     $"UnityCN Encryption only support packing data with Lz4/Lz4HC, but {dataPacker} was set.");
 
-            using var blockWriter = BlockStreamWriter.GetBlockWriter(dataPacker);
+            using var blockWriter = BlockStreamWriter.GetBlockWriter(dataPacker, dataChunkSize);
 
             var directoryInfo = new List<FileEntry>();
             ulong offset = 0;
@@ -202,12 +204,12 @@ namespace UnityAsset.NET.BundleFiles
             var uncompressedBlocksInfoSize = dataInfoStream.Length;
             var compressedDataInfoStream = Compression.CompressToStream(dataInfoStream.ToArray(), infoPacker);
             var header = new Header(Header.Signature, Header.Version, Header.UnityVersion,
-                Header.UnityRevision.ToString(),
+                declaredRevision ?? Header.UnityRevision.ToString(),
                 0, (uint)compressedDataInfoStream.Length, (uint)uncompressedBlocksInfoSize,
                 (Header.Flags & ~ArchiveFlags.CompressionTypeMask) | (ArchiveFlags)infoPacker);
             if (unityCnKey == null && UnityCnKey != null)
             {
-                var unityCnMask = UnityCNVersionJudge(header.UnityRevision)
+                var unityCnMask = UnityCNVersionJudge(Header.UnityRevision)
                     ? ArchiveFlags.BlockInfoNeedPaddingAtStart
                     : ArchiveFlags.UnityCNEncryption | ArchiveFlags.UnityCNEncryptionNew;
                 if (unityCnMask == (ArchiveFlags.UnityCNEncryption | ArchiveFlags.UnityCNEncryptionNew))
@@ -220,7 +222,7 @@ namespace UnityAsset.NET.BundleFiles
             bool needAlignAfterHeader = false;
             bool needAlignAfterInfo = false;
             bool infoAtEnd = (header.Flags & ArchiveFlags.BlocksInfoAtTheEnd) != 0;
-            if (!UnityCNVersionJudge(header.UnityRevision) &&
+            if (!UnityCNVersionJudge(Header.UnityRevision) &&
                 (header.Flags & ArchiveFlags.BlockInfoNeedPaddingAtStart) != 0)
                 needAlignAfterInfo = true;
             if (Header.NeedAlign()
