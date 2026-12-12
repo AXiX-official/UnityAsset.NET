@@ -42,8 +42,7 @@ public sealed class SerializedType
         else
         {
             Nodes = nodes;
-            var repr = nodes[0].ToTypeTreeRepr(nodes);
-            IsNamed = repr.IsNamed;
+            IsNamed = nodes.Length > 0 && nodes[0].ToTypeTreeRepr(nodes).IsNamed;
         }
 
         StringBufferBytes = stringBufferBytes;
