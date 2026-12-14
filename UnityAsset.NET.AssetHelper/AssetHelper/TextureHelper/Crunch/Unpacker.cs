@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace UnityAsset.NET.AssetHelper.TextureHelper.Crunch;
 
@@ -857,10 +858,11 @@ public static partial class Crunch
             _codec.StartDecoding(Data, Header.AlphaSelectors.Ofs, Header.AlphaSelectors.Size);
             var dm = new StaticHuffmanDataModel();
             _codec.DecodeReceiveStaticDataModel(dm);
-            _alphaSelectors = new UInt16[Header.AlphaSelectors.Num * 6];
+            _alphaSelectors = new UInt16[Header.AlphaSelectors.Num * 6 + 1];
+            Span<byte> data = MemoryMarshal.AsBytes(_alphaSelectors.AsSpan());
             Span<byte> sLinear = stackalloc byte[8];
-            var pData = 0;
-            for (int i = 0; i < _alphaSelectors.Length; i += 6, pData += 12)
+            var dataPtr = 0;
+            for (int i = 0; i < _alphaSelectors.Length - 1; i += 6, dataPtr += 12)
             {
                 for (int sGroup = 0, p = 0; p < 16; p++)
                 {
@@ -871,15 +873,15 @@ public static partial class Crunch
                     byte d = (byte)(3 * (p + 1));
                     byte byteOffset = (byte)(d >> 3);
                     byte bitOffset = (byte)(d & 7);
-                    _alphaSelectors[pData + byteOffset] |= (UInt16)(s << (8 - bitOffset));
+                    data[dataPtr + byteOffset] |= (byte)(s << (8 - bitOffset));
                     if (bitOffset < 3)
-                        _alphaSelectors[pData + byteOffset - 1] |= (UInt16)(s >> bitOffset);
+                        data[dataPtr + byteOffset - 1] |= (byte)(s >> bitOffset);
                     d += (byte)(9 * ((p & 3) - (p >> 2)));
                     byteOffset = (byte)(d >> 3);
                     bitOffset = (byte)(d & 7);
-                    _alphaSelectors[pData + byteOffset + 6] |= (UInt16)(s << (8 - bitOffset));
+                    data[dataPtr + byteOffset + 6] |= (byte)(s << (8 - bitOffset));
                     if (bitOffset < 3)
-                        _alphaSelectors[pData + byteOffset + 5] |= (UInt16)(s >> bitOffset);
+                        data[dataPtr + byteOffset + 5] |= (byte)(s >> bitOffset);
                 }
             }
         }
@@ -889,9 +891,10 @@ public static partial class Crunch
             _codec.StartDecoding(Data, Header.AlphaSelectors.Ofs, Header.AlphaSelectors.Size);
             var dm = new StaticHuffmanDataModel();
             _codec.DecodeReceiveStaticDataModel(dm);
-            _alphaSelectors = new UInt16[Header.AlphaSelectors.Num * 3];
+            _alphaSelectors = new UInt16[Header.AlphaSelectors.Num * 3 + 1];
+            Span<byte> data = MemoryMarshal.AsBytes(_alphaSelectors.AsSpan());
             Span<byte> sLinear = stackalloc byte[8];
-            for (int i = 0; i < _alphaSelectors.Length; i += 6)
+            for (int i = 0; i < ((_alphaSelectors.Length - 1) << 1); i += 6)
             {
                 for (int sGroup = 0, p = 0; p < 16; p++)
                 {
@@ -902,9 +905,9 @@ public static partial class Crunch
                     byte d = (byte)(3 * (p + 1) + 9 * ((p & 3) - (p >> 2)));
                     byte byteOffset = (byte)(d >> 3);
                     byte bitOffset = (byte)(d & 7);
-                    _alphaSelectors[i + byteOffset] |= (UInt16)(s << (8 - bitOffset));
+                    data[i + byteOffset] |= (byte)(s << (8 - bitOffset));
                     if (bitOffset < 3)
-                        _alphaSelectors[i + byteOffset - 1] |= (UInt16)(s >> bitOffset);
+                        data[i + byteOffset - 1] |= (byte)(s >> bitOffset);
                 }
             }
         }
