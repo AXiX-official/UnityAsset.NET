@@ -36,13 +36,13 @@ public static class CrunchDecoder
         switch (format)
         {
             case TextureFormat.DXT1Crunched:
-                return DxtDecoder.DecompressDXT1<ColorBGRA32, byte>(firstFace, width, height, out output);
+                return DxtDecoder.DecompressDXT1<ColorBGRA<byte>, byte>(firstFace, width, height, out output);
             case TextureFormat.DXT5Crunched:
-                return DxtDecoder.DecompressDXT5<ColorBGRA32, byte>(firstFace, width, height, out output);
+                return DxtDecoder.DecompressDXT5<ColorBGRA<byte>, byte>(firstFace, width, height, out output);
             case TextureFormat.ETC_RGB4Crunched:
-                return EtcDecoder.DecompressETC<ColorBGRA32, byte>(firstFace, width, height, out output);
+                return EtcDecoder.DecompressETC<ColorBGRA<byte>, byte>(firstFace, width, height, out output);
             case TextureFormat.ETC2_RGBA8Crunched:
-                return EtcDecoder.DecompressETC2A8<ColorBGRA32, byte>(firstFace, width, height, out output);
+                return EtcDecoder.DecompressETC2A8<ColorBGRA<byte>, byte>(firstFace, width, height, out output);
             default:
                 output = [];
                 return 0;
