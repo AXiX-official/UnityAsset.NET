@@ -16,7 +16,10 @@ public interface IUnitySession
 
     bool TryGetLoadedFile(string name, [NotNullWhen(true)] out IFile? file);
 
-    byte[]? LoadStreamingData(StreamingInfo streamingInfo, IVirtualFileInfo? src);
+    byte[]? LoadStreamingData(StreamingInfo streamingInfo, IVirtualFileInfo? src)
+        => LoadStreamingData(streamingInfo, src, 0, checked((int)streamingInfo.size));
+    
+    byte[]? LoadStreamingData(StreamingInfo streamingInfo, IVirtualFileInfo? src, long offset, int size);
 
     IReadOnlyDictionary<Hash128, UnityTypeSource> LoadedTypes { get; }
 }

@@ -515,9 +515,16 @@ public class AssetManager : IUnitySession, IDisposable
         BuildUnityTypes();
     }
 
-    public byte[]? LoadStreamingData(StreamingInfo streamingInfo, IVirtualFileInfo? src)
+    public byte[]? LoadStreamingData(StreamingInfo streamingInfo, IVirtualFileInfo? src, long offset, int size)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
+
+        if (offset < 0)
+            throw new ArgumentOutOfRangeException(nameof(offset), offset, "Offset must be non-negative.");
+        if (size < 0)
+            throw new ArgumentOutOfRangeException(nameof(size), size, "Size must be non-negative.");
+        if ((ulong)offset > streamingInfo.size || (ulong)size > streamingInfo.size - (ulong)offset)
+            throw new ArgumentOutOfRangeException(nameof(size), size, "The requested range lies outside the streaming data.");
 
         // `StreamingInfo.path` is a path inside the Unity build (`archive:/CAB-x/CAB-x.resS`);
         var name = streamingInfo.path.Split('/')[^1];
@@ -538,8 +545,8 @@ public class AssetManager : IUnitySession, IDisposable
         if (file is IReaderProvider readerProvider)
         {
             var reader = readerProvider.CreateReader();
-            reader.Seek((long)streamingInfo.offset);
-            return reader.ReadBytes((int)streamingInfo.size);
+            reader.Seek((long)streamingInfo.offset + offset);
+            return reader.ReadBytes(size);
         }
 
         return null;

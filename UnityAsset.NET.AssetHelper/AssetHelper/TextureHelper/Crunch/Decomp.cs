@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace UnityAsset.NET.AssetHelper.TextureHelper.Crunch;
@@ -113,10 +113,15 @@ public static partial class Crunch
     public static byte[][] UnpackLevel(byte[] data, UInt32 levelIndex)
     {
         var unpacker = new Unpacker(data);
-        
         var header = unpacker.Header;
-        uint levelWidth = Math.Max(1, header.Width);
-        uint levelHeight = Math.Max(1, header.Height);
+        if (levelIndex >= header.Levels)
+        {
+            throw new ArgumentOutOfRangeException(nameof(levelIndex), levelIndex,
+                $"The crunched texture has {header.Levels} mip level(s).");
+        }
+
+        uint levelWidth = GetLevelDimension(header.Width, levelIndex);
+        uint levelHeight = GetLevelDimension(header.Height, levelIndex);
         uint numBlocksX = (levelWidth + 3) >> 2;
         uint numBlocksY = (levelHeight + 3) >> 2;
 
@@ -127,8 +132,13 @@ public static partial class Crunch
         {
             faceData[i] = new byte[faceSize];
         }
-        
+
         unpacker.UnpackLevel(faceData, faceSize, rowPitch, levelIndex);
         return faceData;
+    }
+
+    private static uint GetLevelDimension(uint dimension, uint levelIndex)
+    {
+        return levelIndex >= 32 ? 1 : Math.Max(1, dimension >> (int)levelIndex);
     }
 }

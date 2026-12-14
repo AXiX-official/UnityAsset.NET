@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 
 namespace UnityAsset.NET.AssetHelper.TextureHelper.Crunch;
 
@@ -67,8 +67,14 @@ public static partial class Crunch
             UInt32 levelIndex)
         {
             
-            UInt32 width = Math.Max(Header.Width >> (int)levelIndex, 1);
-            UInt32 height = Math.Max(Header.Height >> (int)levelIndex, 1);
+            if (levelIndex >= Header.Levels)
+            {
+                throw new ArgumentOutOfRangeException(nameof(levelIndex), levelIndex,
+                    $"The crunched texture has {Header.Levels} mip level(s).");
+            }
+
+            UInt32 width = levelIndex >= 32 ? 1 : Math.Max(Header.Width >> (int)levelIndex, 1);
+            UInt32 height = levelIndex >= 32 ? 1 : Math.Max(Header.Height >> (int)levelIndex, 1);
             UInt32 blocksX = (width + 3) >> 2;
             UInt32 blocksY = (height + 3) >> 2;
             UInt32 blockSize = (CrnFmt)(UInt32)Header.Format switch
