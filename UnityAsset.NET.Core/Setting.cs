@@ -26,5 +26,19 @@ namespace UnityAsset.NET
         /// Where a spilled archive entry is written.
         /// </summary>
         public static string ZipSpillDirectory = Path.Combine(Path.GetTempPath(), "UnityAsset.NET", "zip");
+
+        /// <summary>
+        /// Where a block stream that outgrows the in-memory limit is spilled. Empty means the system temp directory.
+        /// </summary>
+        public static string BlockSpillDirectory = "";
+
+        /// <summary>A fresh spill file inside <see cref="BlockSpillDirectory"/>, or in the system temp directory.</summary>
+        public static string CreateBlockSpillFile()
+        {
+            var directory = string.IsNullOrEmpty(BlockSpillDirectory) ? Path.GetTempPath() : BlockSpillDirectory;
+            Directory.CreateDirectory(directory);
+            int processId = System.Diagnostics.Process.GetCurrentProcess().Id;
+            return Path.Combine(directory, $"uan-block-{processId}-{Guid.NewGuid():N}.tmp");
+        }
     }
 }

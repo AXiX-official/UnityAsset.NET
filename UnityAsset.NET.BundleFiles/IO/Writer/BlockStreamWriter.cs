@@ -163,7 +163,7 @@ namespace UnityAsset.NET.IO.Writer
         {
             if (IsMemoryStream && Stream.Length >= InMemorySizeLimit)
             {
-                var path = Path.GetTempFileName();
+                var path = Setting.CreateBlockSpillFile();
                 var newStream = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite, 4096,
                     FileOptions.DeleteOnClose);
                 Stream.Position = 0;
@@ -290,7 +290,7 @@ namespace UnityAsset.NET.IO.Writer
         {
             if (IsMemoryStream && Stream.Length >= InMemorySizeLimit)
             {
-                var path = Path.GetTempFileName();
+                var path = Setting.CreateBlockSpillFile();
                 var newStream = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite, 4096,
                     FileOptions.DeleteOnClose);
                 Stream.Position = 0;
@@ -409,7 +409,7 @@ namespace UnityAsset.NET.IO.Writer
         {
             if (_isBufferInMemory && _bufferStream.Length >= InMemorySizeLimit)
             {
-                var path = Path.GetTempFileName();
+                var path = Setting.CreateBlockSpillFile();
                 var newStream = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite, 4096,
                     FileOptions.DeleteOnClose);
                 _bufferStream.Position = 0;
@@ -421,7 +421,7 @@ namespace UnityAsset.NET.IO.Writer
 
             if (IsMemoryStream && !_isBufferInMemory)
             {
-                var path = Path.GetTempFileName();
+                var path = Setting.CreateBlockSpillFile();
                 var newStream = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite, 4096,
                     FileOptions.DeleteOnClose);
                 Stream.Position = 0;
