@@ -22,11 +22,8 @@ public class SpriteAtlasData : IPreDefinedInterface
 
     public SpriteAtlasData(IReader reader)
     {
-        if (reader is not AssetReader assetReader)
-            throw new InvalidOperationException(
-                "Reading SpriteAtlasData needs an AssetReader: two members depend on the asset's Unity version.");
-        
-        UnityRevision version = assetReader.AssetsFile.Metadata.UnityVersion;
+        var source = AssetReader.RequireSource(reader, nameof(SpriteAtlasData));
+        UnityRevision version = source.Metadata.UnityVersion;
         texture = new PPtr<ITexture2D>(reader);
         alphaTexture = new PPtr<ITexture2D>(reader);
         textureRect = new Rectf(reader);

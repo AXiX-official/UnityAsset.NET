@@ -32,6 +32,10 @@ public sealed class CountWriter : IWriter
 
     public long Length => _length;
 
+    # endregion
+
+    # region IWriter
+
     public void Align(uint alignment)
     {
         if (alignment == 0)
@@ -41,10 +45,6 @@ public sealed class CountWriter : IWriter
         if (offset != 0)
             Advance(alignment - offset);
     }
-
-    # endregion
-
-    # region IWriter
 
     public Endianness Endian { get; set; }
 

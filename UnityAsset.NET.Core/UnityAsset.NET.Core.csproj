@@ -7,6 +7,8 @@
         <WarningsAsErrors>nullable</WarningsAsErrors>
         <LangVersion>latest</LangVersion>
         <IsPackable>true</IsPackable>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <NoWarn>$(NoWarn);CS1591</NoWarn>
         <Description>Core utilities for UnityAsset.NET - compression, serialization helpers.</Description>
         <Version>0.3.0</Version>
         <AssemblyVersion>0.3.0</AssemblyVersion>
@@ -14,6 +16,8 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="UnityAsset.NET.BundleFiles" />
+        <InternalsVisibleTo Include="UnityAsset.NET" />
         <PackageReference Include="K4os.Compression.LZ4" Version="1.3.8" />
         <PackageReference Include="SevenZip" Version="19.0.0" />
     </ItemGroup>

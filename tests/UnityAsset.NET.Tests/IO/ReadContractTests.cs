@@ -25,6 +25,7 @@ public sealed class ReadContractTests
         new("short-by-54", Source: 10, Target: 64, Offset: 0, Count: 64, Expected: 10),
         new("short-by-1", Source: 10, Target: 64, Offset: 0, Count: 11, Expected: 10),
         new("zero-count", Source: 64, Target: 64, Offset: 0, Count: 0, Expected: 0),
+        new("empty-at-target-end", Source: 8, Target: 8, Offset: 8, Count: 0, Expected: 0),
     ];
 
     public static TheoryData<ReaderImpl, ReadCase> ReadsData => Cross(Reads);
@@ -146,6 +147,7 @@ public sealed class ReadContractTests
         new("overrun-by-1", Offset: 8, Count: 1, ExpectedParamName: "count"),
         new("overrun-mid", Offset: 4, Count: 5, ExpectedParamName: "count"),
         new("count-past-target", Offset: 0, Count: 9, ExpectedParamName: "count"),
+        new("overflow", Offset: 1, Count: int.MaxValue, ExpectedParamName: "count"),
     ];
 
     public static TheoryData<ReaderImpl, BadArgumentCase> BadArgumentsData => Cross(BadArguments);
@@ -157,16 +159,17 @@ public sealed class ReadContractTests
     {
         var reader = impl.Create(ReaderFactory.Payload(64));
 
+        var buffer = new byte[8];
         var exception = Assert.Throws<ArgumentOutOfRangeException>(
-            () => reader.Read(new byte[8], @case.Offset, @case.Count));
+            () => reader.Read(buffer, @case.Offset, @case.Count));
 
         Assert.Equal(@case.ExpectedParamName, exception.ParamName);
-        // Rejected before anything was consumed, so a caller that catches the error does not find its reader advanced.
+        Assert.Equal(new byte[8], buffer);
         Assert.Equal(0, reader.Position);
     }
 
     // ---------------------------------------------------------------------------------------------------------------
-    // ReadExactly: the one member whose behaviour is identical across the implementations.
+    // ReadExactly
     // ---------------------------------------------------------------------------------------------------------------
 
     public sealed record ExactlyCase(string Name, int Source, int Consume, int Request)
@@ -208,7 +211,7 @@ public sealed class ReadContractTests
 
     private static readonly ShortExactlyCase[] ShortExactly =
     [
-        new("one-byte-short", Source: 64, Consume: 63, Request: 4),
+        new("one-byte-left", Source: 64, Consume: 63, Request: 4),
         new("at-the-end", Source: 64, Consume: 64, Request: 1),
         new("source-below-window", Source: 8, Consume: 0, Request: 9),
     ];
@@ -217,13 +220,18 @@ public sealed class ReadContractTests
 
     [Theory]
     [MemberData(nameof(ShortExactlyData))]
-    public void ReadExactly_WhenTheDataIsShort_ThrowsEndOfStream(ReaderImpl impl, ShortExactlyCase @case)
+    public void ReadExactly_KnownShortagePreservesPositionAndBuffer(ReaderImpl impl, ShortExactlyCase @case)
     {
-        var reader = impl.Create(ReaderFactory.Payload(@case.Source));
-        if (@case.Consume > 0)
-            ((IReader)reader).Seek(@case.Consume);
+        var payload = ReaderFactory.Payload(@case.Source);
+        var reader = impl.Create(payload);
+        reader.Position = @case.Consume;
+        var buffer = Enumerable.Repeat((byte)0xFF, @case.Request).ToArray();
 
-        Assert.Throws<EndOfStreamException>(() => reader.ReadExactly(new byte[@case.Request]));
+        Assert.Throws<EndOfStreamException>(() => reader.ReadExactly(buffer));
+
+        Assert.All(buffer, b => Assert.Equal(0xFF, b));
+        Assert.Equal(@case.Consume, reader.Position);
+        Assert.Equal(payload.Skip(@case.Consume), reader.ReadBytes(@case.Source - @case.Consume));
     }
 
     [Theory]
@@ -247,26 +255,40 @@ public sealed class ReadContractTests
     }
 
     // ---------------------------------------------------------------------------------------------------------------
-    // ReadBytes: the array is allocated by the implementation, so how it answers a shortage is its own question.
+    // ReadByte, ReadBytes and ReadSpan
     // ---------------------------------------------------------------------------------------------------------------
 
     [Theory]
     [MemberData(nameof(Implementations))]
-    public void ReadBytes_WhenTheDataIsThere_ReturnsExactlyThatManyBytes(ReaderImpl impl)
+    public void ReadByte_ConsumesTheLastByteThenRejectsFurtherReads(ReaderImpl impl)
     {
-        var payload = ReaderFactory.Payload(32);
-        var reader = impl.Create(payload);
+        var reader = impl.Create([0xFF]);
 
-        Assert.Equal(payload.Take(8), reader.ReadBytes(8));
-        Assert.Equal(8, reader.Position);
+        Assert.Equal(0xFF, reader.ReadByte());
+        Assert.Throws<EndOfStreamException>(() => reader.ReadByte());
+        Assert.Equal(1, reader.Position);
     }
 
     [Theory]
     [MemberData(nameof(Implementations))]
-    public void ReadBytes_AcrossTheReadWindow_ReturnsTheWholeRun(ReaderImpl impl)
+    public void ReadBytes_ReturnsAnIndependentCopy(ReaderImpl impl)
     {
-        // 40 bytes through a 16-byte window: the run crosses refills, so the array has to be assembled from more than one
-        // window rather than truncated at the first boundary.
+        var reader = impl.Create([1, 2, 3, 4]);
+        reader.Position = 1;
+
+        var bytes = reader.ReadBytes(2);
+
+        Assert.Equal(new byte[] { 2, 3 }, bytes);
+        Assert.Equal(3, reader.Position);
+        bytes[0] = 99;
+        reader.Position = 1;
+        Assert.Equal(2, reader.ReadByte());
+    }
+
+    [Theory]
+    [MemberData(nameof(Implementations))]
+    public void ReadBytes_ConsumesTheWholePayload(ReaderImpl impl)
+    {
         var payload = ReaderFactory.Payload(40);
         var reader = impl.Create(payload);
 
@@ -276,55 +298,57 @@ public sealed class ReadContractTests
 
     [Theory]
     [MemberData(nameof(Implementations))]
-    public void ReadBytes_AtTheEndOfTheData_Throws(ReaderImpl impl)
+    public void ReadSpan_ConsumesExactlyTheRequestedRange(ReaderImpl impl)
     {
-        // A shortage is an error here, unlike Read, which reports it as a short read — and each implementation answers
-        // with the type it happens to reach. The type is asserted exactly, per implementation, because that difference is
-        // a decision someone has to make deliberately: pinning only "it throws" would let a change slip through.
-        var reader = impl.Create(ReaderFactory.Payload(4));
-        reader.ReadBytes(4);
+        var reader = impl.Create([0, 0, 0, 1, 2, 3, 0xAA]);
+        reader.Position = 3;
 
-        var expected = ExpectedShortageType(impl);
-        var exception = Record.Exception(() => reader.ReadBytes(4));
+        Assert.Equal(new byte[] { 1, 2, 3 }, reader.ReadSpan(3).ToArray());
 
-        Assert.NotNull(exception);
-        Assert.IsType(expected, exception);
-        // A refused read leaves the cursor where it was.
-        Assert.Equal(4, reader.Position);
-    }
-
-    /// <summary>
-    /// The exception each implementation raises for "there is not enough data". MemoryReader reaches the span slice and
-    /// reports ArgumentOutOfRangeException; the others route through ReadExactly and report EndOfStreamException. The
-    /// review records the unification; this switch is the place that would change with it.
-    /// </summary>
-    private static Type ExpectedShortageType(ReaderImpl impl) => impl.Name switch
-    {
-        "MemoryReader" => typeof(ArgumentOutOfRangeException),
-        "CustomFileReader" => typeof(EndOfStreamException),
-        "SlicedReader" => typeof(EndOfStreamException),
-        "BlockReader" => typeof(EndOfStreamException),
-        _ => throw new ArgumentOutOfRangeException(nameof(impl), impl.Name, "Unknown reader implementation."),
-    };
-
-    [Theory]
-    [MemberData(nameof(Implementations))]
-    public void ReadBytes_WithANegativeCount_ThrowsAndConsumesNothing(ReaderImpl impl)
-    {
-        var reader = impl.Create(ReaderFactory.Payload(16));
-
-        Assert.NotNull(Record.Exception(() => reader.ReadBytes(-1)));
-        Assert.Equal(0, reader.Position);
+        Assert.Equal(6, reader.Position);
+        Assert.Equal(0xAA, reader.ReadByte());
     }
 
     [Theory]
     [MemberData(nameof(Implementations))]
-    public void ReadBytes_WithZeroCount_ReturnsAnEmptyArray(ReaderImpl impl)
+    public void ReadBytesAndSpan_KnownShortageLeavesRemainingDataReadable(ReaderImpl impl)
     {
-        var reader = impl.Create(ReaderFactory.Payload(16));
+        var reader = impl.Create([1, 2, 3]);
+        reader.Position = 1;
+
+        Assert.Throws<EndOfStreamException>(() => reader.ReadBytes(3));
+        Assert.Equal(1, reader.Position);
+        Assert.Throws<EndOfStreamException>(() => reader.ReadSpan(3));
+        Assert.Equal(1, reader.Position);
+
+        Assert.Equal(new byte[] { 2, 3 }, reader.ReadSpan(2).ToArray());
+        Assert.Throws<EndOfStreamException>(() => reader.ReadBytes(1));
+        Assert.Throws<EndOfStreamException>(() => reader.ReadSpan(1));
+        Assert.Equal(3, reader.Position);
+    }
+
+    [Theory]
+    [MemberData(nameof(Implementations))]
+    public void ReadBytesAndSpan_NegativeCountIsAnArgumentErrorEvenAtEof(ReaderImpl impl)
+    {
+        var reader = impl.Create([1, 2]);
+        reader.Position = 2;
+
+        Assert.Throws<ArgumentOutOfRangeException>("count", () => reader.ReadBytes(-1));
+        Assert.Throws<ArgumentOutOfRangeException>("count", () => reader.ReadSpan(-1));
+        Assert.Equal(2, reader.Position);
+    }
+
+    [Theory]
+    [MemberData(nameof(Implementations))]
+    public void ReadBytesAndSpan_ZeroCountSucceedsAtEof(ReaderImpl impl)
+    {
+        var reader = impl.Create([1]);
+        reader.Position = 1;
 
         Assert.Empty(reader.ReadBytes(0));
-        Assert.Equal(0, reader.Position);
+        Assert.True(reader.ReadSpan(0).IsEmpty);
+        Assert.Equal(1, reader.Position);
     }
 
     // ---------------------------------------------------------------------------------------------------------------

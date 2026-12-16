@@ -12,6 +12,10 @@ public interface IVirtualFileInfo : IReaderProvider
 
     IVirtualFileInfo? Source => null;
 
+    /// <summary>
+    /// Opens an independent cursor at the start of the file.
+    /// Concurrent calls is safe because each file reader obtains its own cursor here.
+    /// </summary>
     IVirtualFile GetFile();
 
     IReader IReaderProvider.CreateReader(Endianness endian) => new CustomFileReader(this, endian);

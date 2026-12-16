@@ -1,11 +1,6 @@
-using System.IO;
-
 namespace UnityAsset.NET.IO;
 
-/// <summary>
-/// Bounds an array before the array exists.
-/// </summary>
-public static class ArrayBounds
+internal static class ArrayBounds
 {
     public static void Count(IReader reader, int count, string what)
     {

@@ -66,7 +66,7 @@ public class AssetManager : IUnitySession, IDisposable
     public IReadOnlyDictionary<Hash128, UnityTypeSource> LoadedTypes => _loadedTypes;
 
     /// <summary>
-    /// The object factory for this session's catalog; null until types have been loaded (<see cref="LoadAsync"/>).
+    /// The object factory for this session's catalog. It is null until <c>LoadAsync</c> has loaded the types.
     /// It is created together with the catalog it materialises, and dropped again by <see cref="Clear"/>.
     /// </summary>
     public UnityObjectFactory? Factory => _factory;

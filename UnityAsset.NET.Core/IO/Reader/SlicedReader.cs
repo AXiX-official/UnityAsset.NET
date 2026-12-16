@@ -2,6 +2,9 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace UnityAsset.NET.IO.Reader
 {
+    /// <summary>
+    /// An independent cursor over a bounded source range. Positions are relative to its start.
+    /// </summary>
     public class SlicedReader : IReader
     {
         protected readonly IReader BaseReader;
@@ -12,11 +15,7 @@ namespace UnityAsset.NET.IO.Reader
 
         # region ISeek
 
-        /// <summary>
-        /// The cursor relative to the start of the slice, kept inside <c>[0, Length]</c>. The slice's own <c>Length</c> is
-        /// the boundary rather than the base reader's: a position past the slice has no bytes to read even though the
-        /// file below continues.
-        /// </summary>
+        /// <summary>Position relative to the slice start. The slice end is valid even when the source continues.</summary>
         public long Position
         {
             get => BaseReader.Position - (long)_offset;
@@ -32,14 +31,16 @@ namespace UnityAsset.NET.IO.Reader
         }
 
         public long Length { get; }
+        
+        # endregion
 
+        #region IReader
+        
         public Endianness Endian
         {
             get => BaseReader.Endian;
             set => BaseReader.Endian = value;
         }
-
-        # endregion
 
         public int Read(Span<byte> buffer, int offset, int count)
         {
@@ -135,14 +136,23 @@ namespace UnityAsset.NET.IO.Reader
 
         public bool TryReadNullTerminatedString([NotNullWhen(true)] out string? result, int maxlength = int.MaxValue)
         {
-            return BaseReader.TryReadNullTerminatedString(out result, Math.Min(maxlength, (int)(Length - Position)));
+            var limit = (int)Math.Min(maxlength, Length - Position);
+            return BaseReader.TryReadNullTerminatedString(out result, limit);
         }
 
+        #endregion
+        
+        /// <summary>
+        /// Opens an independent cursor over <paramref name="length"/> bytes starting at
+        /// <paramref name="start"/> in the provider's logical content. Position is relative to the slice.
+        /// </summary>
         public SlicedReader(IReaderProvider readerProvider, ulong start, ulong length,
             Endianness endian = Endianness.BigEndian)
             : this(readerProvider.CreateReader(endian), start, length) { }
 
-        public SlicedReader(IReader reader, ulong start, ulong length)
+        // Only transfer a freshly opened cursor. Position and Endian delegate to it, so retaining
+        // another user of this cursor would let that user move the slice outside its bounds.
+        internal SlicedReader(IReader reader, ulong start, ulong length)
         {
             if (start > long.MaxValue)
                 throw new ArgumentOutOfRangeException(nameof(start));
@@ -163,6 +173,9 @@ namespace UnityAsset.NET.IO.Reader
         }
     }
 
+    /// <summary>
+    /// Opens independent slices of the same range. The source length is checked when opening a reader.
+    /// </summary>
     public class SlicedReaderProvider : IReaderProvider, IReaderRangeProvider
     {
         public readonly IReaderProvider BaseReaderProvider;

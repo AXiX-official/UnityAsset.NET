@@ -305,10 +305,15 @@ var fresh = manager.Factory!.Create(asset.Info.Type, asset.DataReader);
 ### Raw payload
 
 ```csharp
-byte[] payload = asset.DataReader.ReadBytes((int)asset.Size);
+using UnityAsset.NET.IO;
+
+IReader reader = asset.DataReader;
+byte[] payload = reader.ReadBytes(checked((int)reader.Length));
 ```
 
-`DataReader` is a new reader over the object's slice every time, so it always starts at the first payload byte. `asset.Write(writer)` copies the payload without parsing it.
+Each access to `asset.DataReader` opens an independent cursor at the start of the object, with the file's byte order. Keep the session open while reading. Use `IReader` as the variable type to access default interface methods such as `ReadExactly` and `ReadSizedString`.
+
+For a large object, process chunks with `Read` or copy the payload directly with `asset.Write(writer)`. Use `ReadSpan` for bytes you can consume before the next read or seek. Use `ReadBytes` for a copy you can keep.
 
 ### Editing
 

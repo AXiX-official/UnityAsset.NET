@@ -20,16 +20,20 @@ public class Asset : IEquatable<Asset>, IAsset
 
     internal void DetachContext() => Volatile.Write(ref _context, null);
 
+    /// <summary>
+    /// Opens a fresh cursor over this asset's bytes with the file's byte order and context.
+    /// </summary>
     public AssetReader DataReader
     {
         get
         {
-            var sf = SourceFile;
-            var readerProvider = sf.ReaderProvider;
-            var start = sf.Header.DataOffset + Info.ByteOffset;
+            var readerProvider = SourceFile.ReaderProvider;
+            if (Info.ByteOffset > ulong.MaxValue - SourceFile.Header.DataOffset)
+                throw new InvalidDataException($"Asset {Info.PathId} has an overflowing data offset.");
+            var start = SourceFile.Header.DataOffset + Info.ByteOffset;
             var length = Info.ByteSize;
-            var endian = sf.Header.Endianness;
-            return new AssetReader(readerProvider, start, length, sf, endian);
+            var endian = SourceFile.Header.Endianness;
+            return new AssetReader(readerProvider, start, length, SourceFile, endian);
         }
     }
 

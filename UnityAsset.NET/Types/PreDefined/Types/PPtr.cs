@@ -6,6 +6,10 @@ using UnityAsset.NET.Types.PreDefined.Interfaces;
 
 namespace UnityAsset.NET.Types.PreDefined.Types;
 
+/// <summary>
+/// A pointer resolved relative to the source file of an <see cref="AssetReader"/>.
+/// Use <see cref="PPtrRef"/> to read just the identifiers from an ordinary reader.
+/// </summary>
 public class PPtr<T> : IPPtr where T : IUnityObject
 {
     private static string GetGenericClassName()
@@ -18,28 +22,23 @@ public class PPtr<T> : IPPtr where T : IUnityObject
     public string ClassName => $"PPtr<{GetGenericClassName()}>";
     public Int32 m_FileID { get; set; }
     public Int64 m_PathID { get; set; }
-    private SerializedFile m_SerializedFile;
+    private readonly SerializedFile m_SerializedFile;
 
     public PPtr(IReader reader)
     {
+        m_SerializedFile = AssetReader.RequireSource(reader, nameof(PPtr<T>));
         m_FileID = reader.ReadInt32();
         m_PathID = reader.ReadInt64();
-        m_SerializedFile = ((AssetReader)reader).AssetsFile;
     }
 
     public PPtr(Int32 fileID, Int64 pathID, IReader reader)
     {
+        m_SerializedFile = AssetReader.RequireSource(reader, nameof(PPtr<T>));
         m_FileID = fileID;
         m_PathID = pathID;
-        m_SerializedFile = ((AssetReader)reader).AssetsFile;
     }
-    
-    public PPtr(PPtrRef pointer, IReader reader)
-    {
-        m_FileID = pointer.m_FileID;
-        m_PathID = pointer.m_PathID;
-        m_SerializedFile = ((AssetReader)reader).AssetsFile;
-    }
+
+    public PPtr(PPtrRef pointer, IReader reader) : this(pointer.m_FileID, pointer.m_PathID, reader) { }
     
     public void Write(IWriter writer)
     {

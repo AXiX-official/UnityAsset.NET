@@ -7,19 +7,20 @@ namespace UnityAsset.NET.IO
 {
     public interface IWriter : ISeek
     {
-        # region ISeek
-
-        public new void Align(uint alignment)
+        /// <summary>
+        /// Pads with zeros to a multiple of <paramref name="alignment"/> relative to the writer's
+        /// alignment origin. An aligned position stays unchanged.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="alignment"/> is zero.</exception>
+        public void Align(uint alignment)
         {
+            if (alignment == 0)
+                throw new ArgumentOutOfRangeException(nameof(alignment));
+
             var offset = Position % alignment;
             if (offset != 0)
-            {
-                var step = alignment - offset;
-                WriteBytes(0, (ulong)step);
-            }
+                WriteBytes(0, (ulong)(alignment - offset));
         }
-
-        # endregion
 
         public Endianness Endian { get; set; }
         private bool IsLittleEndian => Endian == Endianness.LittleEndian;
@@ -39,59 +40,59 @@ namespace UnityAsset.NET.IO
         public void WriteUInt8(byte value) => WriteByte(value);
         public void WriteInt16(short value)
         {
-            if (NeedReverse)
-                WriteBytes(BitConverter.GetBytes(BinaryPrimitives.ReverseEndianness(value)));
-            else
-                WriteBytes(BitConverter.GetBytes(value));
+            WriteBytes(BitConverter.GetBytes(
+                NeedReverse 
+                    ? BinaryPrimitives.ReverseEndianness(value) 
+                    : value));
         }
         public void WriteUInt16(ushort value)
         {
-            if (NeedReverse)
-                WriteBytes(BitConverter.GetBytes(BinaryPrimitives.ReverseEndianness(value)));
-            else
-                WriteBytes(BitConverter.GetBytes(value));
+            WriteBytes(BitConverter.GetBytes(
+                NeedReverse 
+                    ? BinaryPrimitives.ReverseEndianness(value) 
+                    : value));
         }
         public void WriteInt32(int value)
         {
-            if (NeedReverse)
-                WriteBytes(BitConverter.GetBytes(BinaryPrimitives.ReverseEndianness(value)));
-            else
-                WriteBytes(BitConverter.GetBytes(value));
+            WriteBytes(BitConverter.GetBytes(
+                NeedReverse 
+                    ? BinaryPrimitives.ReverseEndianness(value) 
+                    : value));
         }
         public void WriteUInt32(uint value)
         {
-            if (NeedReverse)
-                WriteBytes(BitConverter.GetBytes(BinaryPrimitives.ReverseEndianness(value)));
-            else
-                WriteBytes(BitConverter.GetBytes(value));
+            WriteBytes(BitConverter.GetBytes(
+                NeedReverse 
+                    ? BinaryPrimitives.ReverseEndianness(value) 
+                    : value));
         }
         public void WriteInt64(long value)
         {
-            if (NeedReverse)
-                WriteBytes(BitConverter.GetBytes(BinaryPrimitives.ReverseEndianness(value)));
-            else
-                WriteBytes(BitConverter.GetBytes(value));
+            WriteBytes(BitConverter.GetBytes(
+                NeedReverse 
+                    ? BinaryPrimitives.ReverseEndianness(value) 
+                    : value));
         }
         public void WriteUInt64(ulong value)
         {
-            if (NeedReverse)
-                WriteBytes(BitConverter.GetBytes(BinaryPrimitives.ReverseEndianness(value)));
-            else
-                WriteBytes(BitConverter.GetBytes(value));
+            WriteBytes(BitConverter.GetBytes(
+                NeedReverse 
+                    ? BinaryPrimitives.ReverseEndianness(value) 
+                    : value));
         }
         public void WriteSingle(float value)
         {
-            if (NeedReverse)
-                WriteBytes(BitConverter.GetBytes(BinaryPrimitives.ReverseEndianness(BitConverter.SingleToInt32Bits(value))));
-            else
-                WriteBytes(BitConverter.GetBytes(value));
+            WriteBytes(BitConverter.GetBytes(
+                NeedReverse 
+                    ? BinaryPrimitives.ReverseEndianness(BitConverter.SingleToInt32Bits(value)) 
+                    : value));
         }
         public void WriteDouble(double value)
         {
-            if (NeedReverse)
-                WriteBytes(BitConverter.GetBytes(BinaryPrimitives.ReverseEndianness(BitConverter.DoubleToInt64Bits(value))));
-            else
-                WriteBytes(BitConverter.GetBytes(value));
+            WriteBytes(BitConverter.GetBytes(
+                NeedReverse 
+                    ? BinaryPrimitives.ReverseEndianness(BitConverter.DoubleToInt64Bits(value)) 
+                    : value));
         }
         public void WriteNullTerminatedString(string value)
         {
@@ -185,8 +186,7 @@ namespace UnityAsset.NET.IO
         }
 
         /// <summary>
-        /// Writes a vector of length-prefixed strings, the counterpart of <see cref="IReader.ReadSizedStringArray"/>. The
-        /// loop stays here so no delegate runs per element.
+        /// Writes a vector of length-prefixed strings for <see cref="IReader.ReadSizedStringArray(bool)"/>.
         /// </summary>
         public void WriteSizedStringArray(string[] values, bool requiresAlign)
         {
@@ -202,7 +202,8 @@ namespace UnityAsset.NET.IO
         }
 
         /// <summary>
-        /// Writes a map as an array of pairs, the counterpart of <see cref="IReader.ReadPairArrayWithAlign{TK, TV}"/>.
+        /// Writes a map for
+        /// <see cref="IReader.ReadPairArrayWithAlign{TK, TV}(Func{IReader, TK}, Func{IReader, TV}, bool, bool, bool)"/>.
         /// </summary>
         public void WritePairArrayWithAlign<TK, TV>((TK, TV)[] pairs, Action<IWriter, TK> keyWriter,
             Action<IWriter, TV> valueWriter, bool keyRequiresAlign, bool valueRequiresAlign, bool pairRequiresAlign)
@@ -224,8 +225,8 @@ namespace UnityAsset.NET.IO
         }
 
         /// <summary>
-        /// Writes a string-keyed map, the counterpart of <see cref="IReader.ReadStringKeyedPairArrayWithAlign{TV}"/>.
-        /// Writing the key inline removes one delegate call per entry.
+        /// Writes a string-keyed map for
+        /// <see cref="IReader.ReadStringKeyedPairArrayWithAlign{TV}(Func{IReader, TV}, bool, bool)"/>.
         /// </summary>
         public void WriteStringKeyedPairArrayWithAlign<TV>((string, TV)[] pairs, Action<IWriter, TV> valueWriter,
             bool valueRequiresAlign, bool pairRequiresAlign)

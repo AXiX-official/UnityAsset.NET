@@ -15,11 +15,8 @@ public class StreamingInfo  : IPreDefinedObject
     
     public StreamingInfo(IReader reader)
     {
-        if (reader is not AssetReader assetReader)
-            throw new InvalidOperationException(
-                "Reading StreamingInfo needs an AssetReader: the offset width depends on the asset's Unity version.");
-        
-        offset = (UnityRevision)assetReader.AssetsFile.Metadata.UnityVersion >= "2020" ? reader.ReadUInt64() : reader.ReadUInt32();
+        var source = AssetReader.RequireSource(reader, nameof(StreamingInfo));
+        offset = (UnityRevision)source.Metadata.UnityVersion >= "2020" ? reader.ReadUInt64() : reader.ReadUInt32();
         size = reader.ReadUInt32();
         path = reader.ReadSizedString();
         reader.Align(4);

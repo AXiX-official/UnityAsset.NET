@@ -1,11 +1,16 @@
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Text;
 using UnityAsset.NET.FileSystem;
 
 namespace UnityAsset.NET.IO.Reader
 {
-    public class CustomFileReader : IReader
+    /// <summary>
+    /// Opens a private file cursor. Reads borrow in-memory content when available, otherwise
+    /// use a reusable window or read large requests directly into the destination.
+    /// </summary>
+    public class CustomFileReader : IBufferedReader
     {
         private readonly IVirtualFile _data;
 
@@ -46,8 +51,8 @@ namespace UnityAsset.NET.IO.Reader
         // A slice knows its whole payload before the first refill. Its cursor never needs a larger window.
         internal void LimitWindowSize(ulong length)
         {
-            if (length == 0) throw new ArgumentOutOfRangeException(nameof(length), "Slice length must be positive.");
-            if (_sourceInMem) return;
+            // An empty slice never refills, so leave the underlying window usable.
+            if (_sourceInMem || length == 0) return;
             _windowCapacity = checked((int)Math.Min(length, (ulong)_windowCapacity));
         }
         
@@ -65,9 +70,9 @@ namespace UnityAsset.NET.IO.Reader
             _bufferSize = 0;
             _data.Position = _bufferStart;
             _bufferSize = _data.Read(_storage, 0, (uint)_storage.Length);
-            if (_bufferSize == 0) return false;
-
-            return true;
+            if (_bufferSize == 0 && _bufferStart < Length)
+                throw new EndOfStreamException();
+            return _bufferSize != 0;
         }
 
         private void EnsureFilled()
@@ -75,8 +80,6 @@ namespace UnityAsset.NET.IO.Reader
             if (_bufferPos >= _bufferSize && !TryFillBuffer())
                 throw new EndOfStreamException();
         }
-
-        private void FillBuffer() => EnsureFilled();
 
         # region ISeek
 
@@ -123,14 +126,28 @@ namespace UnityAsset.NET.IO.Reader
             if (count == 0)
                 return 0;
 
-            if (count >= _windowCapacity)
+            if (count >= _windowCapacity && !_sourceInMem)
             {
-                var position = _bufferStart + _bufferPos;
+                var position = Position;
+                var target = (int)Math.Min(count, Length - position);
+                if (target == 0)
+                    return 0;
+
                 _data.Position = position;
-                var direct = (int)_data.Read(buffer, (uint)offset, (uint)count);
-                _bufferStart = position + direct;
+                _bufferStart = position;
                 _bufferPos = 0;
                 _bufferSize = 0;
+
+                // IVirtualFile may return a short chunk while more data is still available.
+                var direct = 0;
+                while (direct < target)
+                {
+                    var read = _data.Read(buffer, (uint)(offset + direct), (uint)(target - direct));
+                    if (read == 0)
+                        throw new EndOfStreamException();
+                    direct += (int)read;
+                    _bufferStart += read;
+                }
                 return direct;
             }
             
@@ -147,23 +164,12 @@ namespace UnityAsset.NET.IO.Reader
             return written;
         }
 
-        /// <summary>
-        /// True while the window holds an unread byte; refills when it is empty, and gives up at end of file.
-        /// <para>
-        /// The loop in <see cref="Read"/> relies on the returned window being non-empty, which is what keeps
-        /// <c>toCopy</c> at one byte or more and therefore keeps the loop making progress. A "true but empty" answer
-        /// here would spin forever.
-        /// </para>
-        /// </summary>
+        // A successful refill must expose at least one byte so Read always makes progress.
         private bool EnsureWindow() => _bufferPos < _bufferSize || TryFillBuffer();
 
         public byte ReadByte()
         {
-            if (_bufferPos >= _bufferSize)
-            {
-                FillBuffer();
-            }
-
+            EnsureFilled();
             return _window.Span[(int)_bufferPos++];
         }
 
@@ -190,251 +196,86 @@ namespace UnityAsset.NET.IO.Reader
             return span;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public short ReadInt16()
         {
-            if (BufferRemaining >= 2)
-            {
-                var span = _window.Span.Slice((int)_bufferPos, 2);
-                _bufferPos += 2;
+            if (BufferRemaining < 2)
+                return ReadAcrossBuffers.ReadInt16(this);
 
-                return Endian == Endianness.BigEndian
-                    ? BinaryPrimitives.ReadInt16BigEndian(span)
-                    : BinaryPrimitives.ReadInt16LittleEndian(span);
-            }
-
-            Span<byte> tmp = stackalloc byte[2];
-            ((IReader)this).ReadExactly(tmp);
+            var span = _window.Span.Slice((int)_bufferPos, 2);
+            _bufferPos += 2;
             return Endian == Endianness.BigEndian
-                ? BinaryPrimitives.ReadInt16BigEndian(tmp)
-                : BinaryPrimitives.ReadInt16LittleEndian(tmp);
+                ? BinaryPrimitives.ReadInt16BigEndian(span)
+                : BinaryPrimitives.ReadInt16LittleEndian(span);
         }
 
-        public ushort ReadUInt16()
-        {
-            if (BufferRemaining >= 2)
-            {
-                var span = _window.Span.Slice((int)_bufferPos, 2);
-                _bufferPos += 2;
+        public ushort ReadUInt16() => unchecked((ushort)ReadInt16());
 
-                return Endian == Endianness.BigEndian
-                    ? BinaryPrimitives.ReadUInt16BigEndian(span)
-                    : BinaryPrimitives.ReadUInt16LittleEndian(span);
-            }
-
-            Span<byte> tmp = stackalloc byte[2];
-            ((IReader)this).ReadExactly(tmp);
-            return Endian == Endianness.BigEndian
-                ? BinaryPrimitives.ReadUInt16BigEndian(tmp)
-                : BinaryPrimitives.ReadUInt16LittleEndian(tmp);
-        }
-
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int ReadInt32()
         {
-            if (BufferRemaining >= 4)
-            {
-                var span = _window.Span.Slice((int)_bufferPos, 4);
-                _bufferPos += 4;
+            if (BufferRemaining < 4)
+                return ReadAcrossBuffers.ReadInt32(this);
 
-                return Endian == Endianness.BigEndian
-                    ? BinaryPrimitives.ReadInt32BigEndian(span)
-                    : BinaryPrimitives.ReadInt32LittleEndian(span);
-            }
-
-            Span<byte> tmp = stackalloc byte[4];
-            ((IReader)this).ReadExactly(tmp);
+            var span = _window.Span.Slice((int)_bufferPos, 4);
+            _bufferPos += 4;
             return Endian == Endianness.BigEndian
-                ? BinaryPrimitives.ReadInt32BigEndian(tmp)
-                : BinaryPrimitives.ReadInt32LittleEndian(tmp);
+                ? BinaryPrimitives.ReadInt32BigEndian(span)
+                : BinaryPrimitives.ReadInt32LittleEndian(span);
         }
 
-        public uint ReadUInt32()
-        {
-            if (BufferRemaining >= 4)
-            {
-                var span = _window.Span.Slice((int)_bufferPos, 4);
-                _bufferPos += 4;
+        public uint ReadUInt32() => unchecked((uint)ReadInt32());
 
-                return Endian == Endianness.BigEndian
-                    ? BinaryPrimitives.ReadUInt32BigEndian(span)
-                    : BinaryPrimitives.ReadUInt32LittleEndian(span);
-            }
-
-            Span<byte> tmp = stackalloc byte[4];
-            ((IReader)this).ReadExactly(tmp);
-            return Endian == Endianness.BigEndian
-                ? BinaryPrimitives.ReadUInt32BigEndian(tmp)
-                : BinaryPrimitives.ReadUInt32LittleEndian(tmp);
-        }
-
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public long ReadInt64()
         {
-            if (BufferRemaining >= 8)
-            {
-                var span = _window.Span.Slice((int)_bufferPos, 8);
-                _bufferPos += 8;
+            if (BufferRemaining < 8)
+                return ReadAcrossBuffers.ReadInt64(this);
 
-                return Endian == Endianness.BigEndian
-                    ? BinaryPrimitives.ReadInt64BigEndian(span)
-                    : BinaryPrimitives.ReadInt64LittleEndian(span);
-            }
-
-            Span<byte> tmp = stackalloc byte[8];
-            ((IReader)this).ReadExactly(tmp);
+            var span = _window.Span.Slice((int)_bufferPos, 8);
+            _bufferPos += 8;
             return Endian == Endianness.BigEndian
-                ? BinaryPrimitives.ReadInt64BigEndian(tmp)
-                : BinaryPrimitives.ReadInt64LittleEndian(tmp);
+                ? BinaryPrimitives.ReadInt64BigEndian(span)
+                : BinaryPrimitives.ReadInt64LittleEndian(span);
         }
 
-        public ulong ReadUInt64()
-        {
-            if (BufferRemaining >= 8)
-            {
-                var span = _window.Span.Slice((int)_bufferPos, 8);
-                _bufferPos += 8;
+        public ulong ReadUInt64() => unchecked((ulong)ReadInt64());
 
-                return Endian == Endianness.BigEndian
-                    ? BinaryPrimitives.ReadUInt64BigEndian(span)
-                    : BinaryPrimitives.ReadUInt64LittleEndian(span);
-            }
+        public float ReadSingle() => BitConverter.Int32BitsToSingle(ReadInt32());
 
-            Span<byte> tmp = stackalloc byte[8];
-            ((IReader)this).ReadExactly(tmp);
-            return Endian == Endianness.BigEndian
-                ? BinaryPrimitives.ReadUInt64BigEndian(tmp)
-                : BinaryPrimitives.ReadUInt64LittleEndian(tmp);
-        }
-
-        public float ReadSingle()
-        {
-            if (BufferRemaining >= 4)
-            {
-                var span = _window.Span.Slice((int)_bufferPos, 4);
-                _bufferPos += 4;
-
-                #if NETSTANDARD2_1
-                var intBits = Endian == Endianness.BigEndian
-                    ? BinaryPrimitives.ReadInt32BigEndian(span)
-                    : BinaryPrimitives.ReadInt32LittleEndian(span);
-                return BitConverter.Int32BitsToSingle(intBits);
-                #else
-                return Endian == Endianness.BigEndian
-                    ? BinaryPrimitives.ReadSingleBigEndian(span)
-                    : BinaryPrimitives.ReadSingleLittleEndian(span);
-                #endif
-            }
-
-            Span<byte> tmp = stackalloc byte[4];
-            ((IReader)this).ReadExactly(tmp);
-            #if NETSTANDARD2_1
-            var tmpBits = Endian == Endianness.BigEndian
-                ? BinaryPrimitives.ReadInt32BigEndian(tmp)
-                : BinaryPrimitives.ReadInt32LittleEndian(tmp);
-            return BitConverter.Int32BitsToSingle(tmpBits);
-            #else
-            return Endian == Endianness.BigEndian
-                ? BinaryPrimitives.ReadSingleBigEndian(tmp)
-                : BinaryPrimitives.ReadSingleLittleEndian(tmp);
-            #endif
-        }
-
-        public double ReadDouble()
-        {
-            if (BufferRemaining >= 8)
-            {
-                var span = _window.Span.Slice((int)_bufferPos, 8);
-                _bufferPos += 8;
-
-                #if NETSTANDARD2_1
-                var intBits = Endian == Endianness.BigEndian
-                    ? BinaryPrimitives.ReadInt64BigEndian(span)
-                    : BinaryPrimitives.ReadInt64LittleEndian(span);
-                return BitConverter.Int64BitsToDouble(intBits);
-                #else
-                return Endian == Endianness.BigEndian
-                    ? BinaryPrimitives.ReadDoubleBigEndian(span)
-                    : BinaryPrimitives.ReadDoubleLittleEndian(span);
-                #endif
-            }
-
-            Span<byte> tmp = stackalloc byte[8];
-            ((IReader)this).ReadExactly(tmp);
-            #if NETSTANDARD2_1
-            var tmpBits = Endian == Endianness.BigEndian
-                ? BinaryPrimitives.ReadInt64BigEndian(tmp)
-                : BinaryPrimitives.ReadInt64LittleEndian(tmp);
-            return BitConverter.Int64BitsToDouble(tmpBits);
-            #else
-            return Endian == Endianness.BigEndian
-                ? BinaryPrimitives.ReadDoubleBigEndian(tmp)
-                : BinaryPrimitives.ReadDoubleLittleEndian(tmp);
-            #endif
-        }
+        public double ReadDouble() => BitConverter.Int64BitsToDouble(ReadInt64());
 
         public bool TryReadNullTerminatedString([NotNullWhen(true)] out string? result, int maxlength = int.MaxValue)
         {
+            if (maxlength < 0)
+                throw new ArgumentOutOfRangeException(nameof(maxlength));
             result = null;
-            int scanned = 0;
-            
-            if (BufferRemaining == 0)
-                FillBuffer();
-            
-            int scanLen = Math.Min(maxlength, (int)BufferRemaining);
-            if (scanLen == 0)
+            if (maxlength == 0 || (BufferRemaining == 0 && Position == Length))
                 return false;
-            
-            var span = _window.Span.Slice((int)_bufferPos, scanLen);
-            int nullIndex = span.IndexOf((byte)0);
-            
-            if (nullIndex >= 0)
-            {
-                result = Encoding.UTF8.GetString(span.Slice(0, nullIndex));
-                _bufferPos += (uint)(nullIndex + 1);
-                return true;
-            }
-            
-            return TryReadNullTerminatedStringSlow(span, maxlength, scanned, out result);
+
+            var span = PeekBuffer(maxlength);
+            int end = span.IndexOf((byte)0);
+            if (end < 0)
+                return ReadAcrossBuffers.TryReadStringContinuation(this, span, maxlength, out result);
+
+            result = Encoding.UTF8.GetString(span[..end]);
+            _bufferPos += (uint)(end + 1);
+            return true;
         }
 
-        private bool TryReadNullTerminatedStringSlow(ReadOnlySpan<byte> firstSegment, int maxlength, int scanned,
-            [NotNullWhen(true)] out string? result)
-        {
-            result = null;
-            using var ms = new MemoryStream(firstSegment.Length * 2);
-            ms.Write(firstSegment);
-            _bufferPos += (uint)firstSegment.Length;
-            scanned += firstSegment.Length;
-            
-            while (scanned < maxlength)
-            {
-                if (BufferRemaining == 0)
-                    FillBuffer();
-                
-                int scanLen = Math.Min(maxlength - scanned, (int)BufferRemaining);
-                if (scanLen == 0)
-                    return false;
-                
-                var span = _window.Span.Slice((int)_bufferPos, scanLen);
-                int nullIndex = span.IndexOf((byte)0);
-                
-                if (nullIndex >= 0)
-                {
-                    ms.Write(span.Slice(0, nullIndex));
-                    _bufferPos += (uint)(nullIndex + 1);
-                    result = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
-                    return true;
-                }
-                
-                ms.Write(span);
-                _bufferPos += (uint)scanLen;
-                scanned += scanLen;
-            }
+        ReadOnlySpan<byte> IBufferedReader.PeekBuffer(int limit) => PeekBuffer(limit);
 
-            return false;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private ReadOnlySpan<byte> PeekBuffer(int limit)
+        {
+            EnsureFilled();
+            return _window.Span.Slice((int)_bufferPos, Math.Min(limit, (int)BufferRemaining));
         }
 
         # endregion
     }
 
+    /// <summary>Opens independent cursors through the supplied virtual file and forwards its known range mappings.</summary>
     public class CustomFileReaderProvider : IReaderProvider, IReaderRangeProvider
     {
         public readonly IVirtualFileInfo FileInfo;

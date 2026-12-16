@@ -55,8 +55,13 @@ namespace UnityAsset.NET.IO.Writer
 
         public long Length => throw new NotImplementedException();
 
+        #endregion
+
         void IWriter.Align(uint alignment)
         {
+            if (alignment == 0)
+                throw new ArgumentOutOfRangeException(nameof(alignment));
+
             var offset = (Position - _alignBeginOffset) % alignment;
             if (offset != 0)
             {
@@ -64,8 +69,6 @@ namespace UnityAsset.NET.IO.Writer
                 ((IWriter)this).WriteBytes(0, (ulong)step);
             }
         }
-
-        # endregion
 
         # region IWriter
 

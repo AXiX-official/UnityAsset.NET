@@ -8,6 +8,8 @@
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <LangVersion>latest</LangVersion>
         <IsPackable>true</IsPackable>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <NoWarn>$(NoWarn);CS1591</NoWarn>
         <Description>BundleFile support for UnityAsset.NET.</Description>
         <Version>1.1.2</Version>
         <AssemblyVersion>1.1.2</AssemblyVersion>

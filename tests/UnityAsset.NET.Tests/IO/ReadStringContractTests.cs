@@ -1,5 +1,6 @@
 using System.Text;
 using UnityAsset.NET.IO;
+using UnityAsset.NET.IO.Reader;
 using Xunit;
 
 namespace UnityAsset.NET.Tests;
@@ -8,195 +9,223 @@ public sealed class ReadStringContractTests
 {
     public static TheoryData<ReaderImpl> Implementations => ReaderFactory.AllData;
 
-    // ---------------------------------------------------------------------------------------------------------------
-    // Null-terminated strings.
-    // ---------------------------------------------------------------------------------------------------------------
-
-    public sealed record TerminatedCase(string Name, byte[] Payload, string? Expected, int ExpectedPosition, bool ExpectedResult = true)
+    [Theory]
+    [MemberData(nameof(Implementations))]
+    public void Terminated_ConsumesExactlyOneFieldAtATime(ReaderImpl impl)
     {
-        public override string ToString() => Name;
-    }
-
-    private static readonly TerminatedCase[] Terminated =
-    [
-        new("ascii", Ascii("ab\0cd\0"), "ab", 3),
-        new("empty", Ascii("\0rest"), "", 1),
-        new("multi-byte-utf8", Utf8("你好\0tail"), "你好", 7),     // 3 + 3 bytes and the terminator
-        new("four-byte-utf8", Utf8("😀\0tail"), "😀", 5),          // 4 bytes and the terminator
-        new("terminator-is-the-last-byte", Ascii("abc\0"), "abc", 4),
-        //new("cant-find-terminator", Ascii("abc"), null, 0, false),
-    ];
-
-    public static TheoryData<ReaderImpl, TerminatedCase> TerminatedData
-    {
-        get
+        var reader = impl.Create("ab\0\0你好\0😀\0"u8.ToArray());
+        foreach (var (expected, end) in new[] { ("ab", 3), ("", 4), ("你好", 11), ("😀", 16) })
         {
-            var data = new TheoryData<ReaderImpl, TerminatedCase>();
-            foreach (var impl in ReaderFactory.All)
-            {
-                foreach (var @case in Terminated)
-                    data.Add(impl, @case);
-            }
-
-            return data;
+            Assert.True(reader.TryReadNullTerminatedString(out var value));
+            Assert.Equal(expected, value);
+            Assert.Equal(end, reader.Position);
         }
     }
 
     [Theory]
-    [MemberData(nameof(TerminatedData))]
-    public void ReadNullTerminatedString_ReadsToTheTerminatorAndConsumesIt(ReaderImpl impl, TerminatedCase @case)
+    [MemberData(nameof(Implementations))]
+    public void Terminated_LimitCountsBytesIncludingTheTerminator(ReaderImpl impl)
     {
-        var reader = impl.Create(@case.Payload);
+        var reader = impl.Create("你\0x"u8.ToArray());
+        foreach (var limit in new[] { 0, 2, 3 })
+        {
+            Assert.False(reader.TryReadNullTerminatedString(out var missing, limit));
+            Assert.Null(missing);
+            Assert.Equal(0, reader.Position);
+        }
 
-        var result = reader.TryReadNullTerminatedString(out var value);
-
-        Assert.Equal(@case.Expected, value);
-        Assert.Equal(@case.ExpectedPosition, reader.Position);
-        Assert.Equal(@case.ExpectedResult, result);
+        Assert.True(reader.TryReadNullTerminatedString(out var value, 4));
+        Assert.Equal("你", value);
+        Assert.Equal(4, reader.Position);
+        Assert.Equal((byte)'x', reader.ReadByte());
     }
 
-    /*[Theory]
+    [Theory]
     [MemberData(nameof(Implementations))]
-    public void ReadNullTerminatedString_WithoutATerminator_WithinTheReaderBounds(ReaderImpl impl)
+    public void Terminated_RetryAfterCrossingBuffersDecodesSplitUtf8(ReaderImpl impl)
     {
-        var reader = impl.Create([1, 2, 3, 4, 5, 6]);
+        // The emoji starts at byte 15, the last byte in both the file window and an LZ4 block.
+        const string text = "123456789abcde😀abcdefghijklmnop";
+        var bytes = Encoding.UTF8.GetBytes(text);
+        var reader = impl.Create([0xAA, .. bytes, 0, 0xBB]);
+        reader.ReadByte();
 
-        var result = reader.TryReadNullTerminatedString(out var value);
+        Assert.False(reader.TryReadNullTerminatedString(out var missing, bytes.Length));
+        Assert.Null(missing);
+        Assert.Equal(1, reader.Position);
 
-        Assert.False(result);
-        Assert.Null(value);
-    }*/
-
-    /*[Theory]
-    [MemberData(nameof(Implementations))]
-    public void ReadNullTerminatedString_AtTheEndOfTheData(ReaderImpl impl)
-    {
-        var reader = impl.Create(ReaderFactory.Payload(8));
-        reader.Seek(8);
-
-        var result = reader.TryReadNullTerminatedString(out var value);
-        Assert.False(result);
-        Assert.Null(value);
-    }*/
-
-    // ---------------------------------------------------------------------------------------------------------------
-    // Size-prefixed strings: the prefix counts bytes, and the field is padded to four.
-    // ---------------------------------------------------------------------------------------------------------------
-
-    public sealed record SizedCase(string Name, byte[] Payload, string Expected, int ExpectedPosition)
-    {
-        public override string ToString() => Name;
+        Assert.True(reader.TryReadNullTerminatedString(out var value, bytes.Length + 1));
+        Assert.Equal(text, value);
+        Assert.Equal(bytes.Length + 2, reader.Position);
+        Assert.Equal(0xBB, reader.ReadByte());
     }
 
-    private static readonly SizedCase[] Sized =
-    [
-        // Four-byte prefix, three ASCII bytes, one pad byte.
-        new("ascii", Concat(Int32(3), Ascii("abc"), [0x00]), "abc", 8),
-        new("ascii-with-tail", Concat(Int32(2), Ascii("ab"), [0x00, 0x00], [0xAA]), "ab", 8),
-        // Six UTF-8 bytes for two characters, then two pad bytes.
-        new("multi-byte-utf8", Concat(Int32(6), Utf8("你好"), [0x00, 0x00]), "你好", 12),
-    ];
+    [Theory]
+    [MemberData(nameof(Implementations))]
+    public void Terminated_MissingTerminatorAndEofConsumeNothing(ReaderImpl impl)
+    {
+        var data = ReaderFactory.Payload(39);
+        var reader = impl.Create(data);
+        reader.Position = 1;
+
+        Assert.False(reader.TryReadNullTerminatedString(out var missing));
+        Assert.Null(missing);
+        Assert.Equal(1, reader.Position);
+        Assert.Equal(data[1..], reader.ReadBytes(data.Length - 1));
+
+        Assert.False(reader.TryReadNullTerminatedString(out var atEnd));
+        Assert.Null(atEnd);
+        Assert.Equal(reader.Length, reader.Position);
+    }
+
+    [Theory]
+    [MemberData(nameof(Implementations))]
+    public void Terminated_NegativeLimitIsAnArgumentErrorEvenAtEof(ReaderImpl impl)
+    {
+        var reader = impl.Create([0]);
+        foreach (var start in new[] { 0, 1 })
+        {
+            reader.Position = start;
+            Assert.Throws<ArgumentOutOfRangeException>("maxlength", () => reader.TryReadNullTerminatedString(out _, -1));
+            Assert.Equal(start, reader.Position);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Implementations))]
+    public void Terminated_InvalidUtf8UsesReplacementCharacters(ReaderImpl impl)
+    {
+        var reader = impl.Create([0xFF, 0, 0xAA]);
+
+        Assert.True(reader.TryReadNullTerminatedString(out var value));
+        Assert.Equal("\uFFFD", value);
+        Assert.Equal(0xAA, reader.ReadByte());
+    }
+
+    [Fact]
+    public void Terminated_NestedSliceCannotUseATerminatorFromTheParent()
+    {
+        var source = ReaderFactory.CompressedBlocks("!abcdef\0"u8.ToArray());
+        var parent = new SlicedReaderProvider(source, 1, 7);
+        var reader = new SlicedReader(parent, 0, 6);
+
+        Assert.False(reader.TryReadNullTerminatedString(out var missing));
+        Assert.Null(missing);
+        Assert.Equal(0, reader.Position);
+        Assert.Equal("abcdef"u8.ToArray(), reader.ReadBytes(6));
+    }
+
+    [Fact]
+    public void Terminated_LargeSliceClampsBeforeNarrowingTheByteCount()
+    {
+        const long length = (long)int.MaxValue + 1;
+        var source = new WindowedFileInfo([65, 0], reportedLength: length);
+        var reader = new SlicedReader(source, 0, (ulong)length);
+
+        Assert.True(reader.TryReadNullTerminatedString(out var value));
+        Assert.Equal("A", value);
+        Assert.Equal(2, reader.Position);
+    }
+
+    [Fact]
+    public void Terminated_ZeroLimitDoesNotTouchATruncatedSource()
+    {
+        var reader = new CustomFileReader(new WindowedFileInfo([], reportedLength: 1));
+
+        Assert.False(reader.TryReadNullTerminatedString(out var value, 0));
+        Assert.Null(value);
+        Assert.Equal(0, reader.Position);
+        Assert.Throws<EndOfStreamException>(() => reader.TryReadNullTerminatedString(out _));
+    }
+
+    [Theory]
+    [MemberData(nameof(Implementations))]
+    public void Terminated_TerminatorAtStartOfNextBufferCountsTowardLimit(ReaderImpl impl)
+    {
+        var reader = impl.Create("0123456789abcdef\0!"u8.ToArray());
+
+        Assert.False(reader.TryReadNullTerminatedString(out var missing, 16));
+        Assert.Null(missing);
+        Assert.Equal(0, reader.Position);
+
+        Assert.True(reader.TryReadNullTerminatedString(out var value, 17));
+        Assert.Equal("0123456789abcdef", value);
+        Assert.Equal((byte)'!', reader.ReadByte());
+    }
+
+    [Fact]
+    public void Terminated_PhysicalTruncationIsDifferentFromLogicalEof()
+    {
+        var reader = new CustomFileReader(new WindowedFileInfo([65, 66], maxRead: 1, reportedLength: 3));
+
+        Assert.Throws<EndOfStreamException>(() => reader.TryReadNullTerminatedString(out _));
+    }
+
+    public sealed record SizedCase(string Hex, Endianness Endian, string Expected, int Start = 0);
 
     public static TheoryData<ReaderImpl, SizedCase> SizedData
     {
         get
         {
+            SizedCase[] cases =
+            [
+                new("03000000 616263 FF", Endianness.LittleEndian, "abc"),
+                new("00000006 E4BDA0E5A5BD FFFF", Endianness.BigEndian, "你好"),
+                new("03000000 610062 FF", Endianness.LittleEndian, "a\0b"),
+                new("00000001 FF FFFFFF", Endianness.BigEndian, "\uFFFD"),
+                new("AA 00000000 FFFFFF", Endianness.BigEndian, "", Start: 1),
+                // Prefix starts at byte 15. The body spans another file window.
+                new("000000000000000000000000000000 11000000 6162636465666768696A6B6C6D6E6F7071",
+                    Endianness.LittleEndian, "abcdefghijklmnopq", Start: 15)
+            ];
             var data = new TheoryData<ReaderImpl, SizedCase>();
             foreach (var impl in ReaderFactory.All)
-            {
-                foreach (var @case in Sized)
-                    data.Add(impl, @case);
-            }
-
+                foreach (var item in cases)
+                    data.Add(impl, item);
             return data;
         }
     }
 
     [Theory]
     [MemberData(nameof(SizedData))]
-    public void ReadSizedString_ReadsTheDeclaredByteCountAndAligns(ReaderImpl impl, SizedCase @case)
+    public void Sized_DecodesExactlyTheByteCountThenAligns(ReaderImpl impl, SizedCase item)
     {
-        var reader = impl.Create(@case.Payload);
-        reader.Endian = Endianness.LittleEndian;
+        var bytes = Convert.FromHexString(item.Hex.Replace(" ", ""));
+        var reader = impl.Create([.. bytes, 0xAA]);
+        reader.Position = item.Start;
+        reader.Endian = item.Endian;
 
-        var value = ((IReader)reader).ReadSizedString();
+        Assert.Equal(item.Expected, reader.ReadSizedString());
 
-        Assert.Equal(@case.Expected, value);
-        Assert.Equal(@case.ExpectedPosition, reader.Position);
+        Assert.Equal(bytes.Length, reader.Position);
+        Assert.Equal(0xAA, reader.ReadByte());
     }
 
     [Theory]
     [MemberData(nameof(Implementations))]
-    public void ReadSizedString_PrefixLongerThanTheData_IsReportedNotSwallowed(ReaderImpl impl)
+    public void Sized_IncompletePrefixConsumesNothing(ReaderImpl impl)
     {
-        // The prefix claims 64 bytes and the reader holds four. Returning an empty string here — which IReader.ReadSizedString
-        // used to do — makes a corrupt length read as an empty field while the cursor still moves past the prefix, so every
-        // field after it is read from the wrong place. The read is reported now; the cursor is four bytes along, which is
-        // worth stating out loud: the prefix itself is already consumed when the shortage is discovered.
-        var reader = impl.Create(Concat(Int32(64), [(byte)'a', (byte)'b', (byte)'c', (byte)'d']));
-        reader.Endian = Endianness.LittleEndian;
+        var reader = impl.Create([0xAA, 0, 0, 0]);
+        reader.Position = 1;
 
-        var exception = Record.Exception(() => ((IReader)reader).ReadSizedString());
+        Assert.Throws<EndOfStreamException>(() => reader.ReadSizedString());
 
-        Assert.NotNull(exception);
-        Assert.Equal(4, reader.Position);
+        Assert.Equal(1, reader.Position);
     }
 
     [Theory]
     [MemberData(nameof(Implementations))]
-    public void ReadSizedString_WithAPositivePrefixButNoBody_IsReportedNotSwallowed(ReaderImpl impl)
+    public void Sized_InvalidByteCountConsumesOnlyThePrefix(ReaderImpl impl)
     {
-        // A prefix of 1 with nothing after it: the reader holds exactly the prefix.
-        var reader = impl.Create(Int32(1));
-        reader.Endian = Endianness.LittleEndian;
-
-        Assert.NotNull(Record.Exception(() => ((IReader)reader).ReadSizedString()));
-    }
-
-    [Theory]
-    [MemberData(nameof(Implementations))]
-    public void ReadSizedString_WithANegativePrefix_IsReportedNotSwallowed(ReaderImpl impl)
-    {
-        // A negative prefix used to take the same "return empty" path as an over-long one.
-        var reader = impl.Create(Concat(Int32(-1), [(byte)'a', (byte)'b', (byte)'c', (byte)'d']));
-        reader.Endian = Endianness.LittleEndian;
-
-        Assert.NotNull(Record.Exception(() => ((IReader)reader).ReadSizedString()));
-    }
-
-    [Theory]
-    [MemberData(nameof(Implementations))]
-    public void ReadSizedString_WithAZeroPrefix_ReadsAnEmptyStringAndAligns(ReaderImpl impl)
-    {
-        // A zero-length string is legal data rather than a damaged prefix, so it has to read as an empty string and still
-        // leave the cursor on the next 4-byte boundary.
-        var reader = impl.Create(Concat(Int32(0), [(byte)0xAA, 0x00, 0x00, 0x00, 0xBB]));
-        reader.Endian = Endianness.LittleEndian;
-
-        Assert.Equal(string.Empty, ((IReader)reader).ReadSizedString());
-        Assert.Equal(4, reader.Position);
-    }
-
-    // ---------------------------------------------------------------------------------------------------------------
-    // Helpers.
-    // ---------------------------------------------------------------------------------------------------------------
-
-    private static byte[] Ascii(string value) => Encoding.ASCII.GetBytes(value);
-
-    private static byte[] Utf8(string value) => Encoding.UTF8.GetBytes(value);
-
-    private static byte[] Int32(int value) => BitConverter.GetBytes(value);
-
-    private static byte[] Concat(params byte[][] parts)
-    {
-        var result = new byte[parts.Sum(part => part.Length)];
-        var offset = 0;
-        foreach (var part in parts)
+        foreach (var hex in new[] { "FFFFFFFF6162", "00000001", "000000036162", "7FFFFFFF6162" })
         {
-            part.CopyTo(result, offset);
-            offset += part.Length;
-        }
+            var bytes = Convert.FromHexString(hex);
+            var reader = impl.Create(bytes);
 
-        return result;
+            Assert.Throws<EndOfStreamException>(() => reader.ReadSizedString());
+
+            Assert.Equal(4, reader.Position);
+            Assert.Equal(bytes[4..], reader.ReadBytes(bytes.Length - 4));
+        }
     }
 }

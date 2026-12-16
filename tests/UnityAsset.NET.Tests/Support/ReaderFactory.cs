@@ -1,4 +1,3 @@
-using Microsoft.Win32.SafeHandles;
 using UnityAsset.NET.BundleFiles;
 using UnityAsset.NET.FileSystem;
 using UnityAsset.NET.IO;
@@ -48,13 +47,25 @@ public static class ReaderFactory
     public static IReader Create(this ReaderImpl impl, byte[] bytes) => impl.Name switch
     {
         "MemoryReader" => new MemoryReader(bytes),
-        "CustomFileReader" => new CustomFileReader(RawFile("payload.bin", bytes), bufferSize: 16),
-        "SlicedReader" => new SlicedReader(new MemoryReaderProvider(bytes), 0, (ulong)bytes.Length),
-        "BlockReader" => new BlockReaderProvider(
-            [new StorageBlockInfo((uint)bytes.Length, (uint)bytes.Length, (StorageBlockFlags)CompressionType.None)], 
-            new MemoryReaderProvider(bytes)).CreateReader(),
+        "CustomFileReader" => new CustomFileReader(new WindowedFileInfo(bytes), bufferSize: 16),
+        "SlicedReader" => new SlicedReader(new MemoryReaderProvider([0xFF, .. bytes, 0xFF]), 1, (ulong)bytes.Length),
+        "BlockReader" => new BlockReader(CompressedBlocks(bytes)),
         _ => throw new ArgumentOutOfRangeException(nameof(impl), impl.Name, "Unknown reader implementation."),
     };
+
+    // Small blocks exercise boundary crossings even with short test inputs.
+    public static BlockReaderProvider CompressedBlocks(byte[] bytes, BlockCacheContext? context = null)
+    {
+        var blocks = new List<StorageBlockInfo>();
+        using var data = new MemoryStream();
+        foreach (var part in bytes.Chunk(4))
+        {
+            using var packed = Compression.CompressToStream(part, CompressionType.Lz4);
+            blocks.Add(new StorageBlockInfo((uint)part.Length, (uint)packed.Length, (StorageBlockFlags)CompressionType.Lz4));
+            packed.CopyTo(data);
+        }
+        return new BlockReaderProvider(blocks.ToArray(), new MemoryReaderProvider(data.ToArray()), context: context);
+    }
 
     /// <summary>A payload of <paramref name="length"/> bytes with a distinct, non-zero value per index.</summary>
     public static byte[] Payload(int length)
