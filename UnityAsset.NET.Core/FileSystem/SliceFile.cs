@@ -1,5 +1,6 @@
 namespace UnityAsset.NET.FileSystem;
 
+/// <summary>A bounded cursor. Reads reposition the supplied cursor, which must be reserved for this slice.</summary>
 public sealed class SliceFile : IVirtualFile
 {
     private readonly IVirtualFile _source;
@@ -30,6 +31,7 @@ public sealed class SliceFile : IVirtualFile
     {
         IVirtualFile.ValidateRead(buffer.Length, offset, count);
         var available = (uint)Math.Min(count, Length - Position);
+        if (available == 0) return 0;
         _source.Position = _offset + Position;
         var read = _source.Read(buffer, offset, available);
         _position += read;
@@ -43,33 +45,12 @@ public sealed class SliceFile : IVirtualFile
     }
 }
 
-internal sealed class InMemorySlice : IInMemoryFile
+// Borrow the cursor as well as the bytes so an archive can revoke access when it is cleared.
+internal sealed class InMemorySlice(IInMemoryFile source, int offset, int length) : IInMemoryFile
 {
-    private readonly ReadOnlyMemory<byte> _content;
-    private long _position;
-
-    public InMemorySlice(ReadOnlyMemory<byte> content) => _content = content;
-
-    public ReadOnlyMemory<byte> Content => _content;
-
-    public long Length => _content.Length;
-
-    public long Position
-    {
-        get => _position;
-        set
-        {
-            if (value < 0 || value > Length) throw new ArgumentOutOfRangeException(nameof(value));
-            _position = value;
-        }
-    }
-
-    public uint Read(Span<byte> buffer, uint offset, uint count)
-    {
-        IVirtualFile.ValidateRead(buffer.Length, offset, count);
-        var length = (int)Math.Min(count, Length - _position);
-        _content.Span.Slice((int)_position, length).CopyTo(buffer.Slice((int)offset, length));
-        _position += length;
-        return (uint)length;
-    }
+    private readonly SliceFile _cursor = new(source, offset, length);
+    public ReadOnlyMemory<byte> Content => source.Content.Slice(offset, length);
+    public long Length => _cursor.Length;
+    public long Position { get => _cursor.Position; set => _cursor.Position = value; }
+    public uint Read(Span<byte> buffer, uint offset, uint count) => _cursor.Read(buffer, offset, count);
 }

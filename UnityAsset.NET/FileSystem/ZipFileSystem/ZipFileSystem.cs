@@ -9,11 +9,12 @@ public sealed class ZipFileSystem : IFileSystem
     private readonly IFileSystem _source;
     private readonly List<ZipFileInfo> _entries = new();
     private readonly SemaphoreSlim _operations = new(1, 1);
+    private readonly FileLoad _load = new();
     private bool _disposed;
 
     public IFileSystem.ErrorHandler? OnError { get; set; }
     public IReadOnlyList<IVirtualFileTransform> Transforms { get; }
-    public List<IVirtualFileInfo> LoadedFiles { get; private set; } = new();
+    public List<IVirtualFileInfo> LoadedFiles => _load.Snapshot();
 
     public ZipFileSystem(IFileSystem? source = null, IFileSystem.ErrorHandler? onError = null,
         IReadOnlyList<IVirtualFileTransform>? transforms = null)
@@ -29,7 +30,7 @@ public sealed class ZipFileSystem : IFileSystem
 
     public async Task<List<IVirtualFileInfo>> LoadAsync(List<string> paths, IProgress<LoadProgress>? progress = null)
     {
-        await _operations.WaitAsync();
+        await _operations.WaitAsync().ConfigureAwait(false);
         try
         {
             ThrowIfDisposed();
@@ -49,17 +50,17 @@ public sealed class ZipFileSystem : IFileSystem
                             else
                                 noneArchivePaths.Add(path);
                         }
-                        catch (Exception exception)
+                        catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
                         {
                             OnError?.Invoke(path, exception, $"Fail to read archive {path}: {exception.Message}");
                         }
                         progress?.Report(new LoadProgress(
                             $"ZipFileSystem: {Path.GetFileName(path)}", paths.Count, index + 1));
                     }
-                });
+                }).ConfigureAwait(false);
                 if (noneArchivePaths.Count > 0)
-                    files.AddRange(await _source.LoadAsync(noneArchivePaths, progress));
-                files = await RunTransformsAsync(files, progress);
+                    files.AddRange(await _source.LoadAsync(noneArchivePaths, progress).ConfigureAwait(false));
+                return await _load.PublishAsync(files, Transforms, OnError, progress).ConfigureAwait(false);
             }
             catch (Exception loadError)
             {
@@ -70,8 +71,6 @@ public sealed class ZipFileSystem : IFileSystem
                 }
                 throw;
             }
-            LoadedFiles = files;
-            return files;
         }
         finally { _operations.Release(); }
     }
@@ -100,12 +99,12 @@ public sealed class ZipFileSystem : IFileSystem
                     if (entry is not null && !IsDirectory(entry))
                         AddEntry(archivePath, entry, archive.Entries.IndexOf(entry), added);
                 }
-                catch (Exception exception)
+                catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
                 {
                     OnError?.Invoke(path, exception, $"Fail to read archive entry {path}: {exception.Message}");
                 }
             }
-            LoadedFiles.AddRange(added);
+            _load.Add(added);
             return added;
         }
         finally { _operations.Release(); }
@@ -113,14 +112,19 @@ public sealed class ZipFileSystem : IFileSystem
     
     public IReadOnlyList<IVirtualFileInfo> LoadRelated(IVirtualFileInfo anchor, string fileName)
     {
-        var separator = anchor.Path.IndexOf(ArchiveSeparator, StringComparison.Ordinal);
-        if (separator < 0)
-            return _source.LoadRelated(anchor, fileName);
-
         _operations.Wait();
         try
         {
             ThrowIfDisposed();
+            if (!FileLoad.IsLeafName(fileName)) return [];
+
+            var separator = anchor.Path.IndexOf(ArchiveSeparator, StringComparison.Ordinal);
+            if (separator < 0)
+            {
+                var related = _source.LoadRelated(anchor, fileName);
+                _load.Add(related);
+                return related;
+            }
 
             var archivePath = anchor.Path[..separator];
             var entryDirectory = anchor.Path[(separator + ArchiveSeparator.Length)..];
@@ -134,10 +138,10 @@ public sealed class ZipFileSystem : IFileSystem
 
             var loaded = new List<IVirtualFileInfo>();
             AddEntry(archivePath, entry, archive.Entries.IndexOf(entry), loaded);
-            LoadedFiles.AddRange(loaded);
+            _load.Add(loaded);
             return loaded;
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException and not ObjectDisposedException)
+        catch (Exception exception) when (exception is not OutOfMemoryException and not ObjectDisposedException and not OperationCanceledException)
         {
             OnError?.Invoke(anchor.Path, exception,
                 $"Fail to look for {fileName} beside {anchor.Path}: {exception.Message}");
@@ -166,22 +170,6 @@ public sealed class ZipFileSystem : IFileSystem
             ClearOwnedFiles(disposeSource: true);
         }
         finally { _operations.Release(); }
-    }
-
-    private async Task<List<IVirtualFileInfo>> RunTransformsAsync(List<IVirtualFileInfo> files,
-        IProgress<LoadProgress>? progress)
-    {
-        foreach (var transform in Transforms)
-        {
-            if (files.Count == 0) break;
-            transform.OnError = OnError;
-            try { files = await transform.TransformAsync(files, progress); }
-            catch (Exception exception)
-            {
-                OnError?.Invoke(transform.Name, exception, $"Fail to run {transform.Name}: {exception.Message}");
-            }
-        }
-        return files;
     }
 
     private static bool IsArchive(string path)
@@ -218,7 +206,7 @@ public sealed class ZipFileSystem : IFileSystem
             {
                 AddEntry(archivePath, entry, index, into);
             }
-            catch (Exception exception)
+            catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
             {
                 var path = archivePath + ArchiveSeparator + entry.FullName;
                 OnError?.Invoke(path, exception, $"Fail to read archive entry {path}: {exception.Message}");
@@ -266,7 +254,7 @@ public sealed class ZipFileSystem : IFileSystem
                 throw;
             }
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
         {
             OnError?.Invoke(info.Path, exception, $"Fail to read {info.EntryPath}: {exception.Message}");
             throw;
@@ -322,7 +310,7 @@ public sealed class ZipFileSystem : IFileSystem
                 _source.Clear();
         }
         catch (Exception exception) { (errors ??= new()).Add(exception); }
-        finally { LoadedFiles = new(); }
+        finally { _load.Clear(); }
 
         if (errors is not null)
             throw new AggregateException("One or more archive resources could not be cleaned up.", errors);

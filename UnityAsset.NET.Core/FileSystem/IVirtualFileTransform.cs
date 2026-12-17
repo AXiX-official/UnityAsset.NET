@@ -1,5 +1,9 @@
 namespace UnityAsset.NET.FileSystem;
 
+/// <summary>
+/// An ordered batch stage. Each stage consumes the preceding stage's logical files.
+/// Use separate instances for concurrent loads because OnError is scoped to the active load.
+/// </summary>
 public interface IVirtualFileTransform
 {
     string Name { get; }
@@ -7,6 +11,10 @@ public interface IVirtualFileTransform
     Task<List<IVirtualFileInfo>> TransformAsync(List<IVirtualFileInfo> files, IProgress<LoadProgress>? progress = null);
 }
 
+/// <summary>
+/// Processes each input independently. If Transform throws, discards its output, reports the error
+/// and passes through the original input. Cancellation and allocation failures propagate.
+/// </summary>
 public abstract class VirtualFileTransform : IVirtualFileTransform
 {
     public abstract string Name { get; }
@@ -15,7 +23,7 @@ public abstract class VirtualFileTransform : IVirtualFileTransform
     public virtual Task<List<IVirtualFileInfo>> TransformAsync(List<IVirtualFileInfo> files,
         IProgress<LoadProgress>? progress = null) => Task.Run(() =>
     {
-        var result = new List<IVirtualFileInfo>();
+        var result = new List<IVirtualFileInfo>(files.Count);
         for (var index = 0; index < files.Count; index++)
         {
             var file = files[index];
@@ -25,7 +33,7 @@ public abstract class VirtualFileTransform : IVirtualFileTransform
                 Transform(file, output);
                 result.AddRange(output);
             }
-            catch (Exception exception)
+            catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
             {
                 OnError?.Invoke(file.Path, exception, $"Fail to run {Name} on {file.Name}: {exception.Message}");
                 result.Add(file);

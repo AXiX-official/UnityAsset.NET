@@ -10,7 +10,9 @@ public sealed class DirectFile : IVirtualFile
 
     public DirectFile(SafeFileHandle handle, long start, long length)
     {
-        if (start < 0 || length < 0 || start > long.MaxValue - length)
+        ArgumentNullException.ThrowIfNull(handle);
+        if (start < 0) throw new ArgumentOutOfRangeException(nameof(start));
+        if (length < 0 || start > long.MaxValue - length)
             throw new ArgumentOutOfRangeException(nameof(length));
         _handle = handle;
         _start = start;
@@ -34,9 +36,8 @@ public sealed class DirectFile : IVirtualFile
     public uint Read(Span<byte> buffer, uint offset, uint count)
     {
         ThrowIfDisposed();
-        if (offset > (uint)buffer.Length || count > (uint)buffer.Length - offset)
-            throw new ArgumentOutOfRangeException(nameof(count));
-        var available = (int)Math.Min((long)count, Length - _position);
+        IVirtualFile.ValidateRead(buffer.Length, offset, count);
+        var available = (int)Math.Min(count, Length - _position);
         if (available == 0)
             return 0;
         var read = RandomAccess.Read(_handle, buffer.Slice((int)offset, available), _start + _position);

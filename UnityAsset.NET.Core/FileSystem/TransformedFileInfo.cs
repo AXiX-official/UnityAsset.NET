@@ -29,7 +29,8 @@ public sealed class TransformedFileInfo : DecoratedFileInfo
             IVirtualFile.ValidateRead(buffer.Length, offset, count);
             var position = Position;
             var read = source.Read(buffer, offset, count);
-            transform.Apply(buffer.Slice((int)offset, (int)read), position);
+            if (read != 0)
+                transform.Apply(buffer.Slice((int)offset, (int)read), position);
             return read;
         }
     }

@@ -31,7 +31,8 @@ public static class FileTypeHelper
 
     public static FileType GetFileType(Stream stream, long length)
     {
-        Span<byte> head = stackalloc byte[ClassificationBytes];
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        Span<byte> head = stackalloc byte[(int)Math.Min(length, ClassificationBytes)];
         var read = 0;
         while (read < head.Length)
         {
@@ -44,11 +45,11 @@ public static class FileTypeHelper
 
     public static FileType GetFileType(ReadOnlySpan<byte> head, long length)
     {
-        if (length < 0)
-            throw new ArgumentOutOfRangeException(nameof(length));
-        if (head.Length >= 8 && head[..8].SequenceEqual("UnityFS\0"u8))
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        head = head[..(int)Math.Min(length, head.Length)];
+        if (head.StartsWith("UnityFS\0"u8))
             return FileType.BundleFile;
-        if (head.Length < 20 || length < 20)
+        if (head.Length < 20)
             return FileType.ResourceFile;
 
         if (SerializedFileHeader.TryParse(new MemoryReader(head[..Math.Min(head.Length, ClassificationBytes)].ToArray()), out var header) && header.FileSize <= (ulong)length)

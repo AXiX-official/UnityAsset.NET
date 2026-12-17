@@ -6,11 +6,12 @@ public class DirectFileSystem : IFileSystem
 {
     private readonly SemaphoreSlim _operations = new(1, 1);
     private readonly List<DirectFileInfo> _ownedFiles = new();
+    private readonly FileLoad _load = new();
     private bool _disposed;
 
     public IFileSystem.ErrorHandler? OnError { get; set; }
     public IReadOnlyList<IVirtualFileTransform> Transforms { get; }
-    public List<IVirtualFileInfo> LoadedFiles => _ownedFiles.Cast<IVirtualFileInfo>().ToList();
+    public List<IVirtualFileInfo> LoadedFiles => _load.Snapshot();
 
     public DirectFileSystem(IFileSystem.ErrorHandler? onError = null, IReadOnlyList<IVirtualFileTransform>? transforms = null)
     {
@@ -20,26 +21,15 @@ public class DirectFileSystem : IFileSystem
 
     public async Task<List<IVirtualFileInfo>> LoadAsync(List<string> paths, IProgress<LoadProgress>? progress = null)
     {
-        await _operations.WaitAsync();
+        await _operations.WaitAsync().ConfigureAwait(false);
         try
         {
             ThrowIfDisposed();
             ReleaseFiles();
             try
             {
-                var files = await Task.Run(() => AddFiles(paths, progress));
-                foreach (var transform in Transforms)
-                {
-                    if (files.Count == 0) break;
-                    transform.OnError = OnError;
-                    try { files = await transform.TransformAsync(files, progress); }
-                    catch (Exception exception)
-                    {
-                        OnError?.Invoke(transform.Name, exception,
-                            $"Fail to run {transform.Name}: {exception.Message}");
-                    }
-                }
-                return files;
+                var files = await Task.Run(() => AddFiles(paths, progress)).ConfigureAwait(false);
+                return await _load.PublishAsync(files, Transforms, OnError, progress).ConfigureAwait(false);
             }
             catch
             {
@@ -56,7 +46,9 @@ public class DirectFileSystem : IFileSystem
         try
         {
             ThrowIfDisposed();
-            return AddFiles(paths, null);
+            var files = AddFiles(paths, null);
+            _load.Add(files);
+            return files;
         }
         finally { _operations.Release(); }
     }
@@ -73,7 +65,7 @@ public class DirectFileSystem : IFileSystem
                 added.Add(file);
                 progress?.Report(new LoadProgress($"DirectFileSystem: Loading {file.Name}", paths.Count, index + 1));
             }
-            catch (Exception exception)
+            catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
             {
                 OnError?.Invoke(path, exception, $"Fail to load DirectFile {path}: {exception.Message}");
             }
@@ -83,30 +75,31 @@ public class DirectFileSystem : IFileSystem
     
     public IReadOnlyList<IVirtualFileInfo> LoadRelated(IVirtualFileInfo anchor, string fileName)
     {
-        var directory = Path.GetDirectoryName(anchor.Path);
-        if (string.IsNullOrEmpty(directory))
-            return [];
-
+        _operations.Wait();
         try
         {
-            var beside = Path.Combine(directory, fileName);
-            string? found = File.Exists(beside) ? beside : null;
+            ThrowIfDisposed();
+            if (!FileLoad.IsLeafName(fileName)) return [];
 
-            found ??= Directory.GetFiles(directory, fileName, SearchOption.AllDirectories)
+            var directory = Path.GetDirectoryName(Path.GetFullPath(anchor.Path));
+            if (string.IsNullOrEmpty(directory)) return [];
+            var beside = Path.Combine(directory, fileName);
+            var found = File.Exists(beside) ? beside : Directory.EnumerateFiles(directory, fileName, SearchOption.AllDirectories)
                 .OrderBy(path => path, StringComparer.Ordinal)
                 .FirstOrDefault();
+            if (found is null) return [];
 
-            if (found is null)
-                return [];
-
-            return LoadFile([found]);
+            var files = AddFiles([found], null);
+            _load.Add(files);
+            return files;
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
             OnError?.Invoke(anchor.Path, exception,
                 $"Fail to look for {fileName} beside {anchor.Path}: {exception.Message}");
             return [];
         }
+        finally { _operations.Release(); }
     }
 
     public void Clear()
@@ -136,6 +129,7 @@ public class DirectFileSystem : IFileSystem
         foreach (var file in _ownedFiles)
             file.Dispose();
         _ownedFiles.Clear();
+        _load.Clear();
     }
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);

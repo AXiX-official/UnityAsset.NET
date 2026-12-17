@@ -134,7 +134,10 @@ internal sealed class ZipEntryStorage : IDisposable
     {
         private long _position;
         public long Length => data.LongLength;
-        public ReadOnlyMemory<byte> Content => data;
+        public ReadOnlyMemory<byte> Content
+        {
+            get { lock (owner._gate) { owner.ThrowIfDisposed(); return data; } }
+        }
         public long Position
         {
             get { lock (owner._gate) { owner.ThrowIfDisposed(); return _position; } }

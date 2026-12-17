@@ -43,7 +43,7 @@ public sealed class SliceFileInfo : DecoratedFileInfo, IReaderRangeProvider
     {
         var source = Source.GetFile();
         if (source is IInMemoryFile inMem && (ulong)Offset + (ulong)Length <= (ulong)inMem.Content.Length)
-            return new InMemorySlice(inMem.Content.Slice((int)Offset, (int)Length));
+            return new InMemorySlice(inMem, (int)Offset, (int)Length);
 
         return new SliceFile(source, Offset, Length);
     }
