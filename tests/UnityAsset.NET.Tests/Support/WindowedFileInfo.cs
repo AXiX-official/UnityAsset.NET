@@ -11,9 +11,12 @@ internal sealed class WindowedFileInfo(byte[] bytes, uint maxRead = uint.MaxValu
     public override long Length => reportedLength ?? bytes.Length;
     public override FileType FileType => FileType.Unknown;
 
-    public override IVirtualFile GetFile() => new Cursor(bytes, maxRead, Length);
+    private int _bytesRead;
+    public int BytesRead => _bytesRead;
 
-    private sealed class Cursor(byte[] bytes, uint maxRead, long length) : IVirtualFile
+    public override IVirtualFile GetFile() => new Cursor(this, bytes, maxRead, Length);
+
+    private sealed class Cursor(WindowedFileInfo source, byte[] bytes, uint maxRead, long length) : IVirtualFile
     {
         public long Length => length;
         public long Position { get; set; }
@@ -25,6 +28,7 @@ internal sealed class WindowedFileInfo(byte[] bytes, uint maxRead = uint.MaxValu
             var size = (int)Math.Min(bytes.Length - Position, Math.Min(count, maxRead));
             bytes.AsSpan((int)Position, size).CopyTo(buffer[(int)offset..]);
             Position += size;
+            Interlocked.Add(ref source._bytesRead, size);
             return (uint)size;
         }
     }

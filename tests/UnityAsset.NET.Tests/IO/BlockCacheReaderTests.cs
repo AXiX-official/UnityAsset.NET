@@ -31,6 +31,25 @@ public sealed class BlockCacheReaderTests
     }
 
     [Fact]
+    public void SeekAwayAndBack_WithoutReadingAnotherBlock_ReusesTheResidentBlock()
+    {
+        var context = new BlockCacheContext(1024);
+        var blocks = Registered(context, ReaderFactory.Payload(12));
+        var reader = blocks.CreateReader();
+        Assert.Equal(0x0102, reader.ReadInt16());
+        context.Cache.Remove(new BlockCacheKey(blocks, 0));
+
+        reader.Position = 9;
+        reader.Position = 1;
+
+        Assert.Equal(0x0203, reader.ReadInt16());
+        Assert.Equal(0, context.Cache.Count);
+        Assert.Equal(0x04050607, reader.ReadInt32());
+        Assert.Equal(7, reader.Position);
+        Assert.Equal(1, context.Cache.Count);
+    }
+
+    [Fact]
     public void EvictionAndReset_PreserveAnotherReadersBorrowedViewAndCursor()
     {
         var context = new BlockCacheContext(1024);

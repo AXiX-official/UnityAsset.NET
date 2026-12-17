@@ -7,6 +7,37 @@ namespace UnityAsset.NET.Tests;
 public sealed class CustomFileReaderTests
 {
     [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void ScalarRead_WithShortRefills_PreservesTheTailAndResumesAtTheNextByte(uint maxRead)
+    {
+        var source = new WindowedFileInfo(ReaderFactory.Payload(12), maxRead);
+        var reader = new CustomFileReader(source, bufferSize: 4);
+
+        Assert.Equal(1, reader.ReadByte());
+        Assert.Equal(0x0203040506070809L, reader.ReadInt64());
+        Assert.Equal(9, reader.Position);
+        Assert.Equal(0x0A0B, reader.ReadInt16());
+
+        reader.Position = 2;
+        Assert.Equal(0x03040506, reader.ReadInt32());
+        Assert.Equal(6, reader.Position);
+    }
+
+    [Fact]
+    public void ReadSpan_ColdLargeRead_DoesNotPrefillTheWindow()
+    {
+        var bytes = ReaderFactory.Payload(12);
+        var source = new WindowedFileInfo(bytes);
+        var reader = new CustomFileReader(source, bufferSize: 4);
+
+        Assert.Equal(bytes[..8], reader.ReadSpan(8).ToArray());
+        Assert.Equal(8, source.BytesRead);
+        Assert.Equal(0x090A0B0C, reader.ReadInt32());
+    }
+
+    [Theory]
     [InlineData(3)] // Buffered
     [InlineData(4)] // Direct at window size
     [InlineData(6)] // Direct across chunks

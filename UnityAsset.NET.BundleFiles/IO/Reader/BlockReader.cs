@@ -1,8 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
-using System.Diagnostics.CodeAnalysis;
-using System.Runtime.CompilerServices;
-using System.Text;
 using UnityAsset.NET.BundleFiles;
 using UnityAsset.NET.Extensions;
 
@@ -127,56 +123,32 @@ namespace UnityAsset.NET.IO.Reader
     /// Reads a logical stream of uncompressed bytes. Blocks are loaded on demand.
     /// Use <see cref="BlockReaderProvider.CreateReader"/> to allow direct reads of fully stored data.
     /// </summary>
-    public class BlockReader : IBufferedReader
+    public class BlockReader : BufferedReader
     {
         public BlockReaderProvider Provider { get; }
         public IReadOnlyList<BlockInfo> Blocks => Provider.Blocks;
         private readonly IReader _source;
-        private byte[] _buffer = Array.Empty<byte>();
-        private ulong _posOffset;
-        private ulong _bufferSize;
         private readonly UnityCN? _unityCnInfo;
 
-        private ulong BufferPos => (ulong)Position - _posOffset;
-        private ulong BufferRemaining => _bufferSize - BufferPos;
-
         private readonly BlockCacheContext _context;
+
+        // A seek away and back can still reuse the last decoded block.
+        private int _residentIndex = -1;
+        private byte[] _residentBytes = Array.Empty<byte>();
 
         public BlockReader(BlockReaderProvider provider, Endianness endian = Endianness.BigEndian)
             : this(provider, endian, provider.Source.CreateReader()) { }
 
-        internal BlockReader(BlockReaderProvider provider, Endianness endian, IReader source)
+        internal BlockReader(BlockReaderProvider provider, Endianness endian, IReader source) : base(endian)
         {
             Provider = provider;
             _source = source;
             Length = provider.Length;
             _unityCnInfo = provider.UnityCnInfo;
             _context = provider.Context;
-            Endian = endian;
         }
 
-        #region ISeek
-
-        private long _position;
-
-        /// <summary>Byte position in the uncompressed stream, including the end position.</summary>
-        public long Position
-        {
-            get => _position;
-            set
-            {
-                if (value < 0 || value > Length)
-                    throw new ArgumentOutOfRangeException(
-                        nameof(value),
-                        $"Position {value} is outside a {Length}-byte block reader.");
-
-                _position = value;
-            }
-        }
-
-        public long Length { get; }
-
-        #endregion
+        public override long Length { get; }
 
         public static int FindBlockIndex(IReadOnlyList<BlockInfo> blocks, ulong position)
         {
@@ -243,13 +215,7 @@ namespace UnityAsset.NET.IO.Reader
             }
         }
 
-        private void EnsureBlockLoaded(long position)
-        {
-            if ((ulong)position < _posOffset || (ulong)position >= _posOffset + _bufferSize)
-                LoadBlock(position);
-        }
-
-        private void LoadBlock(long position)
+        private protected override void LoadBuffer(long position)
         {
             var index = FindBlockIndex(Blocks, (ulong)position);
             if (index < 0)
@@ -258,166 +224,19 @@ namespace UnityAsset.NET.IO.Reader
                     $"(total uncompressed length {Length}).");
 
             var block = Blocks[index];
-            var key = new BlockCacheKey(Provider, index);
-            _buffer = _context.AssetToBlockCache.ContainsKey(key)
-                ? GetCachedBlock(key, block.UncompressedSize)
-                : DecompressBlock(index);
-            _bufferSize = block.UncompressedSize;
-            _posOffset = block.UncompressedOffset;
+            if (index != _residentIndex)
+            {
+                var key = new BlockCacheKey(Provider, index);
+                _residentBytes = _context.AssetToBlockCache.ContainsKey(key)
+                    ? GetCachedBlock(key, block.UncompressedSize)
+                    : DecompressBlock(index);
+                _residentIndex = index;
+            }
+            SetBuffer((long)block.UncompressedOffset, _residentBytes);
         }
 
         // Keep the factory's closure off the paths for a resident block and an uncached load.
         private byte[] GetCachedBlock(BlockCacheKey key, uint size) =>
             _context.Cache.GetOrCreate(key, () => DecompressBlock(key.BlockIndex), size);
-
-        # region IReader
-
-        public Endianness Endian { get; set; }
-
-        public int Read(Span<byte> buffer, int offset, int count)
-        {
-            IReader.ValidCount(buffer.Length, offset, count, nameof(offset), nameof(count));
-            if (count == 0)
-                return 0;
-
-            var written = 0;
-            while (written < count && Position < Length)
-            {
-                // The provider lays out contiguous blocks. Only a change of block needs a lookup.
-                EnsureBlockLoaded(Position);
-                var toCopy = Math.Min(count - written, (int)BufferRemaining);
-                _buffer.AsSpan((int)BufferPos, toCopy).CopyTo(buffer.Slice(offset + written, toCopy));
-                Position += (uint)toCopy;
-                written += toCopy;
-            }
-
-            return written;
-        }
-
-        public byte ReadByte()
-        {
-            if (Position >= Length)
-                throw new EndOfStreamException();
-
-            EnsureBlockLoaded(Position);
-            var ret = _buffer[BufferPos];
-            Position++;
-            return ret;
-        }
-
-        public byte[] ReadBytes(int count)
-        {
-            if (count < 0)
-                throw new ArgumentOutOfRangeException(nameof(count), "Count must be non-negative.");
-            if ((uint)count > ((IReader)this).Remaining)
-                throw new EndOfStreamException();
-            byte[] bytes = new byte[count];
-            ((IReader)this).ReadExactly(bytes);
-            return bytes;
-        }
-
-        /// <summary>
-        /// Borrows a view for a range inside one decompressed block. Spanning multiple blocks requires a copy.
-        /// </summary>
-        public ReadOnlySpan<byte> ReadSpan(int count)
-        {
-            if (count < 0)
-                throw new ArgumentOutOfRangeException(nameof(count), "Count must be non-negative.");
-            if (count > ((IReader)this).Remaining)
-                throw new EndOfStreamException();
-            if (count == 0)
-                return ReadOnlySpan<byte>.Empty;
-
-            EnsureBlockLoaded(Position);
-            if ((ulong)count <= BufferRemaining)
-            {
-                var span = _buffer.AsSpan((int)BufferPos, count);
-                Position += count;
-                return span;
-            }
-
-            return ReadBytes(count);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public short ReadInt16()
-        {
-            EnsureBlockLoaded(Position);
-            if (BufferRemaining < 2)
-                return ReadAcrossBuffers.ReadInt16(this);
-
-            var span = _buffer.AsSpan((int)BufferPos, 2);
-            Position += 2;
-            return Endian == Endianness.BigEndian
-                ? BinaryPrimitives.ReadInt16BigEndian(span)
-                : BinaryPrimitives.ReadInt16LittleEndian(span);
-        }
-
-        public ushort ReadUInt16() => unchecked((ushort)ReadInt16());
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int ReadInt32()
-        {
-            EnsureBlockLoaded(Position);
-            if (BufferRemaining < 4)
-                return ReadAcrossBuffers.ReadInt32(this);
-
-            var span = _buffer.AsSpan((int)BufferPos, 4);
-            Position += 4;
-            return Endian == Endianness.BigEndian
-                ? BinaryPrimitives.ReadInt32BigEndian(span)
-                : BinaryPrimitives.ReadInt32LittleEndian(span);
-        }
-
-        public uint ReadUInt32() => unchecked((uint)ReadInt32());
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public long ReadInt64()
-        {
-            EnsureBlockLoaded(Position);
-            if (BufferRemaining < 8)
-                return ReadAcrossBuffers.ReadInt64(this);
-
-            var span = _buffer.AsSpan((int)BufferPos, 8);
-            Position += 8;
-            return Endian == Endianness.BigEndian
-                ? BinaryPrimitives.ReadInt64BigEndian(span)
-                : BinaryPrimitives.ReadInt64LittleEndian(span);
-        }
-
-        public ulong ReadUInt64() => unchecked((ulong)ReadInt64());
-
-        public float ReadSingle() => BitConverter.Int32BitsToSingle(ReadInt32());
-
-        public double ReadDouble() => BitConverter.Int64BitsToDouble(ReadInt64());
-
-        public bool TryReadNullTerminatedString([NotNullWhen(true)] out string? result, int maxlength = int.MaxValue)
-        {
-            if (maxlength < 0)
-                throw new ArgumentOutOfRangeException(nameof(maxlength));
-            result = null;
-            if (maxlength == 0 || Position == Length)
-                return false;
-
-            var span = PeekBuffer(maxlength);
-            var end = span.IndexOf((byte)0);
-            if (end < 0)
-                return ReadAcrossBuffers.TryReadStringContinuation(this, span, maxlength, out result);
-
-            result = Encoding.UTF8.GetString(span[..end]);
-            Position += end + 1;
-            return true;
-        }
-
-        ReadOnlySpan<byte> IBufferedReader.PeekBuffer(int limit) => PeekBuffer(limit);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private ReadOnlySpan<byte> PeekBuffer(int limit)
-        {
-            EnsureBlockLoaded(Position);
-            return _buffer.AsSpan((int)BufferPos, Math.Min(limit, (int)BufferRemaining));
-        }
-
-        #endregion
     }
 }
