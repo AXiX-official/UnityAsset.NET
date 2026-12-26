@@ -29,8 +29,8 @@ public class TypeTreeRepr : IEquatable<TypeTreeRepr>
         TypeName = typeName;
         SubNodes = subNodes;
         RequiresAlign = requiresAlign;
-        IsNamed = subNodes.Any(x => x.Name == "m_Name");
         Kind = NodeKinds.FromTypeName(typeName);
+        IsNamed = subNodes.Any(sb => sb is { Kind: NodeKind.String, Name: "m_Name" });
 
         var layout = subNodes;
         if (subNodes is [{ TypeName: "Array" } array])

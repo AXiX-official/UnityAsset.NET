@@ -1,7 +1,5 @@
 using Microsoft.CodeAnalysis.CSharp;
-using System.Reflection;
 using System.Text;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace UnityAsset.NET.TypeTreeHelper.Compiler;
 
@@ -204,9 +202,6 @@ public static class Helper
         
         return "IUnityObject";
     }
-    
-    public static bool IsNamedAsset(TypeTreeRepr current) 
-        => current.SubNodes.Any(sb => sb is { Kind: NodeKind.String, Name: "m_Name" });
     
     # region IdentifierSanitizer Logic
     

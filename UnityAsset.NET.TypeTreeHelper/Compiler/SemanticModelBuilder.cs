@@ -98,7 +98,7 @@ public class SemanticModelBuilder
             GeneratedClassName = generatedClassName,
             InterfaceName = interfaceName,
             // INamedObject is the contract of a top-level asset type, so a nested type never declares it.
-            DeclaresNamedObject = isRootClass && Helper.IsNamedAsset(current) && interfaceSchema?.DerivesFromNamedObject != true,
+            DeclaresNamedObject = isRootClass && current.IsNamed && interfaceSchema?.DerivesFromNamedObject != true,
             Fields = fields,
             TypeTreeRepr = current
         };

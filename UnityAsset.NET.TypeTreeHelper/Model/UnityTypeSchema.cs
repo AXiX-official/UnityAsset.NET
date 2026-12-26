@@ -8,7 +8,7 @@ public sealed record UnityMemberProjection(string Name, string ResolvedType, boo
 
 public sealed record UnityTypeSchema(string Name, IReadOnlyList<UnityClassVersion> Versions)
 {
-    public bool IsNamedAsset => Versions.All(version => Helper.IsNamedAsset(version.Tree));
+    public bool IsNamedAsset => Versions.All(version => version.Tree.IsNamed);
     
     public IReadOnlyList<UnityMemberProjection> Members()
     {
