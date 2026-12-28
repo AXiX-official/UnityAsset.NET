@@ -15,7 +15,7 @@ namespace UnityAsset.NET.Types.PreDefined.Interfaces
         public int[] m_IntValues { get; set; }
         public bool[] m_BoolValues { get; set; }
 
-        public IEntityId[]? m_EntityIdValues
+        public RefSum<int[], ulong[]>? m_EntityIdValues
         {
             get
             {

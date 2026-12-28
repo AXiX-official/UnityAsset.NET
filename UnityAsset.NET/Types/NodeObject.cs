@@ -27,7 +27,7 @@ public class NodeObject : IUnityAsset
         _members = (object[])value; 
         Schema = schema; 
         Reader = reader; 
-        ClassName = schema.TypeName;
+        ClassName = schema.ResolvedTypeName;
     }
     
     protected T Get<T>(string name, Func<object, TypeTreeRepr, IReader, T> read,
@@ -192,7 +192,7 @@ public class NodeObject : IUnityAsset
         => NodeData.StructValues<T>(values, element);
     
     internal static object ArrayValue(object[] values, TypeTreeRepr s) 
-        => s.Kind == NodeKind.Map
+        => s.IsMap
             ? values.Select(x => (object[])x).Select(x => new KeyValuePair<object, object>(x[0], x[1])).ToList()
             : values;
     

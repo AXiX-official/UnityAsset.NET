@@ -6,7 +6,8 @@ using UnityAsset.NET.Types.PreDefined.Types;
 
 namespace UnityAsset.NET.Types.PreDefined.Interfaces
 {
-    public partial interface IEntityId : IPreDefinedInterface
+    public partial interface IPropertyName : IPreDefinedInterface
     {
+        public RefSum<int, string> id { get; set; }
     }
 }

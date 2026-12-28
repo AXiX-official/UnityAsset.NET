@@ -9,19 +9,19 @@ internal static class UnityTypeNames
     private static readonly IReadOnlyDictionary<string, string> ScalarKinds =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["sbyte"] = "s.Kind == NodeKind.SInt8",
-            ["byte"] = "s.Kind is NodeKind.UInt8 or NodeKind.Char",
-            ["short"] = "s.Kind == NodeKind.Int16",
-            ["ushort"] = "s.Kind == NodeKind.UInt16",
-            ["int"] = "s.Kind == NodeKind.Int32",
-            ["uint"] = "s.Kind == NodeKind.UInt32",
-            ["long"] = "s.Kind == NodeKind.Int64",
-            ["ulong"] = "s.Kind == NodeKind.UInt64",
-            ["float"] = "s.Kind == NodeKind.Single",
-            ["double"] = "s.Kind == NodeKind.Double",
-            ["bool"] = "s.Kind == NodeKind.Boolean",
-            ["string"] = "s.Kind == NodeKind.String",
-            ["TypelessData"] = "s.Kind == NodeKind.TypelessData",
+            ["sbyte"] = "s.Type == NodeType.Int8",
+            ["byte"] = "s.Type == NodeType.UInt8",
+            ["short"] = "s.Type == NodeType.Int16",
+            ["ushort"] = "s.Type == NodeType.UInt16",
+            ["int"] = "s.Type == NodeType.Int32",
+            ["uint"] = "s.Type == NodeType.UInt32",
+            ["long"] = "s.Type == NodeType.Int64",
+            ["ulong"] = "s.Type == NodeType.UInt64",
+            ["float"] = "s.Type == NodeType.Single",
+            ["double"] = "s.Type == NodeType.Double",
+            ["bool"] = "s.Type == NodeType.Boolean",
+            ["string"] = "s.Type == NodeType.String",
+            ["TypelessData"] = "s.Type == NodeType.TypelessData",
         };
 
     // Interface schemas may unify signed and unsigned members of the same width.
@@ -37,7 +37,7 @@ internal static class UnityTypeNames
     public static string Matches(string type, string unityName) =>
         ScalarKinds.TryGetValue(type, out var predicate) ? predicate : Exact(unityName.Split('<')[0]);
 
-    public const string AnyPointer = "s.Kind == NodeKind.PPtr";
+    public const string AnyPointer = "s.Type == NodeType.PPtr";
 
     /// <summary>
     /// The value types among <see cref="Concrete"/>: a vector of one of these is kept as one flat run of the scalars the
@@ -91,5 +91,5 @@ internal static class UnityTypeNames
         or "string";
 
     /// <summary>Matches one exact schema name.</summary>
-    public static string Exact(string unityName) => $"s.TypeName == \"{unityName}\"";
+    public static string Exact(string unityName) => $"s.ResolvedTypeName == \"{unityName}\"";
 }

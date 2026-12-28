@@ -74,18 +74,10 @@ internal sealed class NodeAdapterShape
             : array.WithRankSpecifiers(array.RankSpecifiers.RemoveAt(0)).ToString();
         var name = _name(element);
         var match =
-            $"(s.Kind is NodeKind.Array or NodeKind.Map) && {Match(name)}(NodeObject.Element(s))";
+            $"(s.Type is NodeType.Array or NodeType.Vector or NodeType.Map) && {Match(name)}(NodeObject.Element(s))";
 
         // A vector of plain values is one typed array in the node tree, so reading it is a cast and writing it hands
         // that array back. Elements that are structures stay one node each, which is what the element adapter reads.
-        // Unity char is a byte on the wire. NodeData keeps its public object[] representation,
-        // so a byte[] property must materialize typed values and restore the boxed slots on write.
-        if (element == "byte")
-            return new AdapterCase(
-                Read: "s.Element.Kind == NodeKind.Char ? System.Array.ConvertAll((object[])v, x => (byte)x) : NodeObject.LeafRun<byte>(v)",
-                Write: "s.Element.Kind == NodeKind.Char ? System.Array.ConvertAll(v, x => (object)x) : v",
-                Match: match);
-        
         if (UnityTypeNames.IsRunElement(element))
             return new AdapterCase(Read: $"NodeObject.LeafRun<{element}>(v)", Write: "v", Match: match);
 
@@ -139,7 +131,7 @@ internal sealed class NodeAdapterShape
         return new AdapterCase(
             Read: $"new {type}({Read(a)}(NodeObject.PairItem(v,\"first\"),s.SubNodes[0],r),{Read(b)}(NodeObject.PairItem(v,\"second\"),s.SubNodes[1],r))",
             Write: $"NodeObject.Pair({Write(a)}(v.Item1,s.SubNodes[0],r),{Write(b)}(v.Item2,s.SubNodes[1],r),s)",
-            Match: "s.Kind == NodeKind.Pair");
+            Match: "s.Type == NodeType.Pair");
     }
 
     /// <summary>

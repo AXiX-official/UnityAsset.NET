@@ -339,15 +339,15 @@ public class InterfaceGenerator
     {
         foreach (var subNode in node.SubNodes)
         {
-            var type = subNode.TypeName;
+            var type = subNode.ResolvedTypeName;
         
-            if (subNode.Kind == NodeKind.PPtr)
+            if (subNode.IsGenericPPtr)
                 type = "PPtr";
             
-            if (Helper.IsPrimitive(subNode))
+            if (subNode.IsPrimitive)
                 continue;
             
-            if (subNode.Kind is not (NodeKind.Array or NodeKind.Map or NodeKind.Pair) && !Helper.ExcludedBasicTypes.Contains(type) && !Helper.NoInterfaceTypes.Contains(type) && !Helper.ExcludedTypes.Contains(type))
+            if (subNode.Type is not (NodeType.Array or NodeType.Vector or NodeType.Map or NodeType.Pair) && !Helper.ExcludedBasicTypes.Contains(type) && !Helper.NoInterfaceTypes.Contains(type) && !Helper.ExcludedTypes.Contains(type))
             {
                 if (!subNodes.TryGetValue(type, out var dict))
                 {
@@ -373,12 +373,12 @@ public class InterfaceGenerator
     {
         foreach (var subNode in node.SubNodes)
         {
-            var type = subNode.TypeName;
+            var type = subNode.ResolvedTypeName;
         
-            if (subNode.Kind == NodeKind.PPtr)
+            if (subNode.IsGenericPPtr)
                 type = "PPtr";
             
-            if (Helper.IsPrimitive(subNode))
+            if (subNode.IsPrimitive)
                 continue;
             
             if (subNodes.TryGetValue(type, out var dict))
@@ -396,7 +396,7 @@ public class InterfaceGenerator
             }
             else if (forceAdd)
             {
-                if (subNode.Kind is not (NodeKind.Array or NodeKind.Map or NodeKind.Pair) && !Helper.ExcludedBasicTypes.Contains(type) && !Helper.NoInterfaceTypes.Contains(type) && !Helper.ExcludedTypes.Contains(type))
+                if (subNode.Type is not (NodeType.Array or NodeType.Vector or NodeType.Map or NodeType.Pair) && !Helper.ExcludedBasicTypes.Contains(type) && !Helper.NoInterfaceTypes.Contains(type) && !Helper.ExcludedTypes.Contains(type))
                 {
                     subNodes[type] = dict = new();
                     if (dict.TryGetValue(subNode, out var otherVersion))
@@ -446,10 +446,10 @@ public class InterfaceGenerator
     {
         foreach (var child in node.SubNodes)
         {
-            if (child.Name == "m_Name" && child.TypeName != "string")
+            if (child.Name == "m_Name" && child.Type != NodeType.String)
                 _diagnostics.Report(
                     DiagnosticCodes.NamedMemberIsNotString,
-                    $"{node.TypeName}.{child.Name} is {child.TypeName}, not a string, so the class cannot carry a name.",
+                    $"{node.TypeName}.{child.Name} is {child.ResolvedTypeName}, not a string, so the class cannot carry a name.",
                     new DiagnosticLocation(className, version.ToString(), $"{node.TypeName}.{child.Name}"));
 
             ValidateNamedFields(className, version, child);

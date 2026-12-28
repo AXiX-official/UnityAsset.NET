@@ -1214,12 +1214,9 @@ internal static class GeneratedInterfaceSchemaTable
             new("numChunksInX", "int", false),
             new("numChunksInY", "int", false),
         }),
-        ["IEntityId"] = new InterfaceSchema("IEntityId", false, new InterfaceMemberSchema[]
-        {
-        }),
         ["IExposedReferenceTable"] = new InterfaceSchema("IExposedReferenceTable", false, new InterfaceMemberSchema[]
         {
-            new("m_References", "ValueTuple<string, PPtr<IUnityObject>>[]", false),
+            new("m_References", "ValueTuple<IPropertyName, PPtr<IUnityObject>>[]", false),
         }),
         ["IExpression"] = new InterfaceSchema("IExpression", false, new InterfaceMemberSchema[]
         {
@@ -1236,9 +1233,9 @@ internal static class GeneratedInterfaceSchemaTable
         }),
         ["IExtensionPropertyValue"] = new InterfaceSchema("IExtensionPropertyValue", false, new InterfaceMemberSchema[]
         {
-            new("extensionName", "string", false),
-            new("pluginName", "string", false),
-            new("propertyName", "string", false),
+            new("extensionName", "IPropertyName", false),
+            new("pluginName", "IPropertyName", false),
+            new("propertyName", "IPropertyName", false),
             new("propertyValue", "float", false),
         }),
         ["IExternalForcesModule"] = new InterfaceSchema("IExternalForcesModule", false, new InterfaceMemberSchema[]
@@ -2549,6 +2546,10 @@ internal static class GeneratedInterfaceSchemaTable
             new("propertyPath", "string", false),
             new("target", "PPtr<IUnityObject>", false),
             new("value", "string", false),
+        }),
+        ["IPropertyName"] = new InterfaceSchema("IPropertyName", false, new InterfaceMemberSchema[]
+        {
+            new("id", "RefSum<int, string>", false),
         }),
         ["IQuaternionCurve"] = new InterfaceSchema("IQuaternionCurve", false, new InterfaceMemberSchema[]
         {
@@ -4636,7 +4637,7 @@ internal static class GeneratedInterfaceSchemaTable
         ["IValueArray"] = new InterfaceSchema("IValueArray", false, new InterfaceMemberSchema[]
         {
             new("m_BoolValues", "bool[]", false),
-            new("m_EntityIdValues", "IEntityId[]?", true),
+            new("m_EntityIdValues", "RefSum<int[], ulong[]>?", true),
             new("m_FloatValues", "float[]", false),
             new("m_IntValues", "int[]", false),
             new("m_PositionValues", "Ifloat3[]", false),

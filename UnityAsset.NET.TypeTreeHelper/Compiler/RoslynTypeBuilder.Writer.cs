@@ -35,7 +35,7 @@ public partial class RoslynTypeBuilder
         switch (type)
         {
             case PrimitiveTypeInfo:
-                return Call(writer, IdentifierName(Helper.GetWriterMethodName(type.TypeTreeRepr.Kind)), value);
+                return Call(writer, IdentifierName(Helper.GetWriterMethodName(type.TypeTreeRepr.Type)), value);
             case PairTypeInfo pair:
                 return Call(writer, Generic("WritePairWithAlign", pair.Item1Type, pair.Item2Type), value,
                     WriteElement(pair.Item1Type), WriteElement(pair.Item2Type), Bool(pair.Item1RequireAlign), Bool(pair.Item2RequireAlign));

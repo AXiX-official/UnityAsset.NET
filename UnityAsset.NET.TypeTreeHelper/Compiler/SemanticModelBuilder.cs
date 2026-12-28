@@ -34,8 +34,8 @@ public class SemanticModelBuilder
         if (inferredInterfaceName is null)
         {
             inferredInterfaceName = $"I{name}";
-            if (!InterfaceSchemaTable.Entries.ContainsKey(inferredInterfaceName) && name != current.TypeName)
-                inferredInterfaceName = $"I{current.TypeName}";
+            if (!InterfaceSchemaTable.Entries.ContainsKey(inferredInterfaceName) && name != current.ResolvedTypeName)
+                inferredInterfaceName = $"I{current.ResolvedTypeName}";
         }
 
         // What the interface says comes from the generated table, not from reflecting over the compiled interface.
@@ -125,7 +125,7 @@ public class SemanticModelBuilder
     private static bool CanBeNull(IUnityTypeInfo typeInfo)
         => typeInfo switch
         {
-            PrimitiveTypeInfo primitive => primitive.TypeTreeRepr.Kind == NodeKind.String,
+            PrimitiveTypeInfo primitive => primitive.TypeTreeRepr.Type == NodeType.String,
             ClassTypeInfo => true,
             GenericPPtrTypeInfo => true,
             VectorTypeInfo or MapTypeInfo => true, // declared as arrays
@@ -137,9 +137,9 @@ public class SemanticModelBuilder
         if (_cache.TryGetValue(node, out var cachedInfo)) return cachedInfo;
 
         IUnityTypeInfo typeInfo;
-        if (Helper.IsPrimitive(node))
+        if (node.IsPrimitive)
         {
-            var csharpType = Helper.GetCSharpPrimitiveType(node.Kind);
+            var csharpType = Helper.GetCSharpPrimitiveType(node.Type);
             typeInfo = new PrimitiveTypeInfo
             {
                 TypeTreeRepr = node,
@@ -147,7 +147,7 @@ public class SemanticModelBuilder
                 PrimitiveSyntax = SyntaxFactory.ParseTypeName(csharpType)
             };
         }
-        else if (node.Kind == NodeKind.PPtr)
+        else if (node.IsGenericPPtr)
         {
             var genericTypeName = node.TypeName[5..^1];
             typeInfo = new GenericPPtrTypeInfo
@@ -164,7 +164,7 @@ public class SemanticModelBuilder
                 PredefinedTypeSyntax = SyntaxFactory.ParseTypeName(Helper.SanitizeName(node.TypeName))
             };
         }
-        else if (node.Kind == NodeKind.Pair)
+        else if (node.IsPair)
         {
             var children = node.SubNodes;
             var item1Node = children[0];
@@ -178,11 +178,11 @@ public class SemanticModelBuilder
                 Item2RequireAlign = item2Node.RequiresAlign
             };
         }
-        else if (node.Kind == NodeKind.Map)
+        else if (node.IsMap)
         {
             // Keeping maps distinct lets the emitter bind key/value readers and apply pair padding.
             var pairNode = node.Element;
-            if (pairNode.Kind != NodeKind.Pair)
+            if (!pairNode.IsPair)
                 throw new InvalidDataException($"Expected a pair element for map {node.Name}.");
             typeInfo = new MapTypeInfo
             {
@@ -191,7 +191,7 @@ public class SemanticModelBuilder
                 PairRequireAlign = pairNode.RequiresAlign
             };
         }
-        else if (node.Kind == NodeKind.Array)
+        else if (node.IsSequence)
         {
             var elementNode = node.Element;
             typeInfo = new VectorTypeInfo
@@ -203,7 +203,7 @@ public class SemanticModelBuilder
         }
         else // Complex Type
         {
-            typeInfo = Build(UnitySchemaBuilder.Build(node.TypeName, node))!;
+            typeInfo = Build(UnitySchemaBuilder.Build(node.ResolvedTypeName, node))!;
         }
 
         _cache[node] = typeInfo;

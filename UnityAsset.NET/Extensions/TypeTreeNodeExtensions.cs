@@ -5,8 +5,6 @@ namespace UnityAsset.NET.Extensions;
 
 public static class TypeTreeNodeExtensions
 {
-    public static bool RequiresAlign(this TypeTreeNode node) => (node.MetaFlags & 0x4000) != 0;
-    
     public static TypeTreeNode Parent(this TypeTreeNode current, List<TypeTreeNode> nodes)
     {
         if (current.Index == 0)
@@ -36,15 +34,13 @@ public static class TypeTreeNodeExtensions
     
     public static TypeTreeRepr ToTypeTreeRepr(this TypeTreeNode current, TypeTreeNode[] nodes)
     {
-        if (String.IsNullOrEmpty(current.Type) || String.IsNullOrEmpty(current.Name))
+        if (String.IsNullOrEmpty(current.TypeName) || String.IsNullOrEmpty(current.Name))
             throw new Exception("Type/Name is empty");
 
         return TypeTreeRepr.Create
         (
-            current.Name,
-            current.Type,
-            current.Children(nodes).Select(n => n.ToTypeTreeRepr(nodes)).ToArray(),
-            current.RequiresAlign()
+            current.Data,
+            current.Children(nodes).Select(n => n.ToTypeTreeRepr(nodes)).ToArray()
         );
     }
 }

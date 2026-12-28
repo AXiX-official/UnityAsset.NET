@@ -122,7 +122,7 @@ public sealed class SerializedFileMetadata
             }
             else
             {
-                throw new IOException($"Can't find a shared subtree for the \"{node.Type}\" type");
+                throw new IOException($"Can't find a shared subtree for the \"{node.TypeName}\" type");
             }
         }
         return nodeList.ToArray();

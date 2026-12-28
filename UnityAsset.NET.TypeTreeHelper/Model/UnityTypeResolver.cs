@@ -19,23 +19,23 @@ public static class UnityTypeResolver
     /// <summary>Get C# type name for a TypeTree node.</summary>
     public static string GetTypeName(TypeTreeRepr node)
     {
-        if (Helper.IsPrimitive(node))
-            return Helper.GetCSharpPrimitiveType(node.Kind);
+        if (node.IsPrimitive)
+            return Helper.GetCSharpPrimitiveType(node.Type);
 
-        if (node.Kind == NodeKind.PPtr)
+        if (node.IsGenericPPtr)
             return $"PPtr<{Helper.GetGenericPPtrInterfaceName(node.TypeName[5..^1])}>";
 
-        if (node.Kind == NodeKind.Pair)
+        if (node.IsPair)
             return $"ValueTuple<{GetTypeName(node.SubNodes[0])}, {GetTypeName(node.SubNodes[1])}>";
 
-        if (node.Kind is NodeKind.Array or NodeKind.Map)
+        if (node.IsSequence || node.IsMap)
             return $"{GetTypeName(node.Element)}[]";
 
         if (Helper.PreDefinedTypes.Contains(node.TypeName))
             return node.TypeName;
 
         var genericTypeName = GetGenericTypeName(node);
-        return genericTypeName.Length == 0 ? $"I{node.TypeName}" : $"I{node.TypeName}<{genericTypeName}>";
+        return genericTypeName.Length == 0 ? $"I{node.ResolvedTypeName}" : $"I{node.ResolvedTypeName}<{genericTypeName}>";
     }
 
     public static string GetUnionType(IReadOnlyList<string> types)

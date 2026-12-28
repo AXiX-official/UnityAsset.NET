@@ -1,60 +1,83 @@
 using System.Text;
 using UnityAsset.NET.Enums;
 using UnityAsset.NET.IO;
+using UnityAsset.NET.TypeTreeHelper;
 
 namespace UnityAsset.NET.Files.SerializedFiles;
 
 public class TypeTreeNode
 {
-    public UInt16 Version;
+    public TypeTreeNodeData Data;
+
+    public Int16 Version
+    {
+        get => Data.Version;
+        set => Data = Data with { Version = value };
+    }
     public byte Level;
-    public TypeTreeNodeFlags TypeFlags;
+    public TypeTreeNodeFlags TypeFlags
+    {
+        get => Data.TypeFlags;
+        set => Data = Data with { TypeFlags = value };
+    }
     public UInt32 TypeStringOffset;
     public UInt32 NameStringOffset;
-    public Int32 ByteSize;
+    public Int32 ByteSize
+    {
+        get => Data.ByteSize;
+        set => Data = Data with { ByteSize = value };
+    }
     public UInt32 Index;
-    public UInt32 MetaFlags;
-    public UInt64 RefTypeHash;
-    public string Type = String.Empty;
-    public string Name = String.Empty;
+    public TransferMetaFlags MetaFlags
+    {
+        get => Data.MetaFlags;
+        set => Data = Data with { MetaFlags = value };
+    }
+    public UInt64 RefTypeHash
+    {
+        get => Data.RefTypeHash;
+        set => Data = Data with { RefTypeHash = value };
+    }
+    public string TypeName
+    {
+        get => Data.TypeName;
+        set => Data = Data with { TypeName = value };
+    }
+    public string Name
+    {
+        get => Data.Name;
+        set => Data = Data with { Name = value };
+    }
 
-    public TypeTreeNode(UInt16 version, byte level, TypeTreeNodeFlags typeFlags,
-        UInt32 typeStringOffset, UInt32 nameStringOffset, Int32 byteSize, UInt32 index, UInt32 metaFlags,
+    public TypeTreeNode(Int16 version, byte level, TypeTreeNodeFlags typeFlags,
+        UInt32 typeStringOffset, UInt32 nameStringOffset, Int32 byteSize, UInt32 index, TransferMetaFlags metaFlags,
         UInt64 refTypeHash = 0)
     {
-        Version = version;
+        Data = new TypeTreeNodeData(version, typeFlags, byteSize, metaFlags, refTypeHash, String.Empty, String.Empty);
         Level = level;
-        TypeFlags = typeFlags;
         TypeStringOffset = typeStringOffset;
         NameStringOffset = nameStringOffset;
-        ByteSize = byteSize;
         Index = index;
-        MetaFlags = metaFlags;
-        RefTypeHash = refTypeHash;
     }
 
     public TypeTreeNode(TypeTreeNode node)
     {
-        Version = node.Version;
+        Data = node.Data;
         Level = node.Level;
-        TypeFlags = node.TypeFlags;
         TypeStringOffset = node.TypeStringOffset;
         NameStringOffset = node.NameStringOffset;
-        ByteSize = node.ByteSize;
         Index = node.Index;
-        MetaFlags = node.MetaFlags;
-        RefTypeHash = node.RefTypeHash;
     }
 
     public static TypeTreeNode Parse(IReader reader, SerializedFileFormatVersion version) => new(
-        reader.ReadUInt16(),
+        reader.ReadInt16(),
         reader.ReadByte(),
         (TypeTreeNodeFlags)reader.ReadByte(),
         reader.ReadUInt32(),
         reader.ReadUInt32(),
         reader.ReadInt32(),
         reader.ReadUInt32(),
-        reader.ReadUInt32(),
+        (TransferMetaFlags)reader.ReadUInt32(),
         version >= SerializedFileFormatVersion.TypeTreeNodeWithTypeFlags 
             ? reader.ReadUInt64()
             : 0
@@ -62,14 +85,14 @@ public class TypeTreeNode
 
     public void Serialize(IWriter writer)
     {
-        writer.WriteUInt16(Version);
+        writer.WriteInt16(Version);
         writer.WriteByte(Level);
         writer.WriteByte((byte)TypeFlags);
         writer.WriteUInt32(TypeStringOffset);
         writer.WriteUInt32(NameStringOffset);
         writer.WriteInt32(ByteSize);
         writer.WriteUInt32(Index);
-        writer.WriteUInt32(MetaFlags); 
+        writer.WriteUInt32((uint)MetaFlags); 
         writer.WriteUInt64(RefTypeHash);
     }
     
@@ -80,7 +103,7 @@ public class TypeTreeNode
         sb.Append($"Level: {Level} | ");
         sb.Append($"TypeFlags: {TypeFlags} | ");
         sb.Append($"TypeStringOffset: {TypeStringOffset} | ");
-        sb.Append($"Type: {Type} | ");
+        sb.Append($"Type: {TypeName} | ");
         sb.Append($"NameStringOffset: {NameStringOffset} | ");
         sb.Append($"Name: {Name} | ");
         sb.Append($"ByteSize: {ByteSize} | ");

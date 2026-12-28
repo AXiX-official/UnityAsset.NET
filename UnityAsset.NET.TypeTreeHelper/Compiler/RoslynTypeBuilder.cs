@@ -113,7 +113,7 @@ public partial class RoslynTypeBuilder
     private static StatementSyntax Align(ExpressionSyntax io) =>
         ExpressionStatement(Call(io, IdentifierName("Align"), LiteralExpression(SyntaxKind.NumericLiteralExpression, Literal(4))));
 
-    private static bool IsString(IUnityTypeInfo type) => type.TypeTreeRepr.Kind == NodeKind.String;
+    private static bool IsString(IUnityTypeInfo type) => type.TypeTreeRepr.Type == NodeType.String;
 
     private static bool IsStringKeyedMap(MapTypeInfo map) =>
         IsString(map.PairType.Item1Type) && !map.PairType.Item1RequireAlign;

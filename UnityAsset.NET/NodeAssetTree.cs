@@ -12,7 +12,7 @@ internal static class NodeAssetTree
 {
     public static AssetNode Create(object value, TypeTreeRepr schema, string name, string? typeName = null, SerializedFile? sourceFile = null, bool hasRegistered = false)
     {
-        if (value is PPtrRef pointer && schema.Kind == NodeKind.PPtr)
+        if (value is PPtrRef pointer && schema.IsGenericPPtr)
         {
             // PPtrRef stores only the two IDs. Recover the same target used by the generated PPtr<T>.
             var target = Helper.GetGenericPPtrInterfaceName(schema.TypeName[5..^1]);
@@ -25,12 +25,12 @@ internal static class NodeAssetTree
         var result = new AssetNode
         {
             Name = name,
-            TypeName = schema.Kind == NodeKind.Array ? "vector" : typeName ?? schema.TypeName
+            TypeName = schema.Type is NodeType.Array or NodeType.Vector ? "vector" : typeName ?? schema.TypeName
         };
-        switch (schema.Kind)
+        switch (schema.Type)
         {
-            case NodeKind.Class:
-            case NodeKind.Pair:
+            case NodeType.Class:
+            case NodeType.Pair:
                 var members = (object[])value;
                 var subNodes = schema.SubNodes;
                 if (schema.TypeName == "ReferencedObject")
@@ -39,9 +39,9 @@ internal static class NodeAssetTree
                     foreach (var (subNode, i) in subNodes.WithIndex())
                     {
                         if (subNode.Name == "type") typeIndex = i;
-                        if (subNode.TypeName == "ReferencedObjectData")
+                        if (subNode.IsReferencedObjectData)
                         {
-                            var refTypeNode = NodeData.GetRefTypeNode((object[])members[typeIndex], subNodes[typeIndex].SubNodes, sourceFile);
+                            var refTypeNode = NodeData.GetRefTypeNode((object[])members[typeIndex], subNodes[typeIndex].SubNodes.AsSpan(), sourceFile);
                             var current = new AssetNode
                             {
                                 Name = subNode.Name,
@@ -52,7 +52,7 @@ internal static class NodeAssetTree
                             var subMembers = (object[])members[i];
                             foreach (var (refSubNode, j) in refTypeNode.SubNodes.WithIndex())
                             {
-                                if (refSubNode.TypeName == "ManagedReferencesRegistry")
+                                if (refSubNode.IsManagedReferencesRegistry)
                                 {
                                     if (hasRegistered)
                                         continue;
@@ -71,7 +71,7 @@ internal static class NodeAssetTree
                 
                 foreach (var (subNode, i) in subNodes.WithIndex())
                 {
-                    if (subNode.TypeName == "ManagedReferencesRegistry")
+                    if (subNode.IsManagedReferencesRegistry)
                     {
                         if (hasRegistered)
                             continue;
@@ -80,7 +80,7 @@ internal static class NodeAssetTree
                     Add(result, members[i], subNode, sourceFile, hasRegistered);
                 }
                 break;
-            case NodeKind.Map:
+            case NodeType.Map:
                 var pair = schema.Element;
                 foreach (var entry in (List<KeyValuePair<object, object>>)value)
                 {
@@ -90,12 +90,13 @@ internal static class NodeAssetTree
                     result.Children.Add(child);
                 }
                 break;
-            case NodeKind.Array:
+            case NodeType.Vector:
+            case NodeType.Array:
                 var element = schema.Element;
                 var items = (Array)value;
                 // A packed Vector3f array, for example, stores three floats per logical element.
                 // Its concrete type supplies the same child labels and grouping as the generated backend.
-                if (items is not object[] && element.Kind == NodeKind.Class &&
+                if (items is not object[] && element.Type == NodeType.Class &&
                     PreDefinedTypeTable.ByExactName.TryGetValue(element.TypeName, out var predefined) &&
                     predefined.StructArray is { } expand)
                     items = expand(items, element);

@@ -133,7 +133,7 @@ public sealed class SerializedType
         {
             var node = nodes[i];
             node.Name = ReadString(sr, node.NameStringOffset);
-            node.Type = ReadString(sr, node.TypeStringOffset);
+            node.TypeName = ReadString(sr, node.TypeStringOffset);
         }
 
         if (nodes[0].Level != 0)
@@ -262,7 +262,7 @@ public sealed class SerializedType
     {
         if (Nodes.Length == 0)
             return ((AssetClassID)TypeID).ToString();
-        return Nodes[0].Type;
+        return Nodes[0].TypeName;
     }
 
     public string Describe()

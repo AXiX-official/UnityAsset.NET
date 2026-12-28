@@ -35,48 +35,45 @@ public class NodeData
     {
         object value;
         var align = current.RequiresAlign;
-        switch (current.Kind)
+        switch (current.Type)
         {
-            case NodeKind.SInt8:
+            case NodeType.Int8:
                 value = reader.ReadInt8();
                 break;
-            case NodeKind.UInt8:
+            case NodeType.UInt8:
                 value = reader.ReadUInt8();
                 break;
-            case NodeKind.Char:
-                value = reader.ReadByte();
-                break;
-            case NodeKind.Int16:
+            case NodeType.Int16:
                 value = reader.ReadInt16();
                 break;
-            case NodeKind.UInt16:
+            case NodeType.UInt16:
                 value = reader.ReadUInt16();
                 break;
-            case NodeKind.Int32:
+            case NodeType.Int32:
                 value = reader.ReadInt32();
                 break;
-            case NodeKind.UInt32:
+            case NodeType.UInt32:
                 value = reader.ReadUInt32();
                 break;
-            case NodeKind.Int64:
+            case NodeType.Int64:
                 value = reader.ReadInt64();
                 break;
-            case NodeKind.UInt64:
+            case NodeType.UInt64:
                 value = reader.ReadUInt64();
                 break;
-            case NodeKind.Single:
+            case NodeType.Single:
                 value = reader.ReadSingle();
                 break;
-            case NodeKind.Double:
+            case NodeType.Double:
                 value = reader.ReadDouble();
                 break;
-            case NodeKind.Boolean:
+            case NodeType.Boolean:
                 value = reader.ReadBoolean();
                 break;
-            case NodeKind.String:
+            case NodeType.String:
                 value = reader.ReadSizedString();
                 break;
-            case NodeKind.Map:
+            case NodeType.Map:
                 {
                     var pair = current.Element;
                     var first = pair.SubNodes[0];
@@ -92,22 +89,23 @@ public class NodeData
                     value = dic;
                     break;
                 }
-            case NodeKind.TypelessData:
+            case NodeType.TypelessData:
                 {
                     value = new TypelessData(reader);
                     break;
                 }
-            case NodeKind.Array:
+            case NodeType.Vector:
+            case NodeType.Array:
                 {
                     var size = reader.ReadInt32();
                     ArrayBounds.Count(reader, size, "vector");
                     var element = current.Element;
 
-                    if (IsCsharpPrim(element.Kind)) value = ReadCsharpPrimArray(reader, element, size);
+                    if (IsCsharpPrim(element.Type)) value = ReadCsharpPrimArray(reader, element, size);
                     else if (IsPrimArray(element) is { } flat) value = ReadPrimArray(reader, element, size, flat);
                     else if (size == 0) value = Array.Empty<object>();
-                    else if (element is {RequiresAlign: false, Kind: NodeKind.Char or NodeKind.Boolean})
-                        value = ReadByteSlots(reader, element.Kind, size);
+                    else if (element is {RequiresAlign: false, Type: NodeType.Boolean})
+                        value = ReadBooleanSlots(reader, size);
                     else
                     {
                         var items = new object[size];
@@ -121,7 +119,7 @@ public class NodeData
                 }
             default: // Class
                 {
-                    if (current.Kind == NodeKind.PPtr)
+                    if (current.IsGenericPPtr)
                     {
                         value = new PPtrRef(reader);
                         break;
@@ -142,9 +140,9 @@ public class NodeData
                         foreach (var (subNode, i) in subNodes.WithIndex())
                         {
                             if (subNode.Name == "type") typeIndex = i;
-                            if (subNode.TypeName == "ReferencedObjectData")
+                            if (subNode.IsReferencedObjectData)
                             {
-                                var refTypeNode = GetRefTypeNode((object[])members[typeIndex], subNodes[typeIndex].SubNodes, sourceFile);
+                                var refTypeNode = GetRefTypeNode((object[])members[typeIndex], subNodes[typeIndex].SubNodes.AsSpan(), sourceFile);
                                 if (refTypeNode == null) continue;
                                 members[i] = ReadValue(reader, refTypeNode, sourceFile, hasRegistered);
                             }
@@ -160,7 +158,7 @@ public class NodeData
                     
                     foreach (var (subNode, i) in subNodes.WithIndex())
                     {
-                        if (subNode.TypeName == "ManagedReferencesRegistry")
+                        if (subNode.IsManagedReferencesRegistry)
                         {
                             if (hasRegistered)
                             {
@@ -183,12 +181,23 @@ public class NodeData
         return value;
     }
 
-    public static TypeTreeRepr? GetRefTypeNode(object[] members, TypeTreeRepr[] nodes, SerializedFile? sf)
+    public static TypeTreeRepr? GetRefTypeNode(object[] members, TypeTreeRepr[] nodes, SerializedFile? sf) =>
+        GetRefTypeNode(members, nodes.AsSpan(), sf);
+
+    internal static TypeTreeRepr? GetRefTypeNode(object[] members, ReadOnlySpan<TypeTreeRepr> nodes, SerializedFile? sf)
     {
         if (sf is null) throw new InvalidOperationException("SerializedFile is null, cannot get reference type node.");
-        var @class = (string)members[Array.FindIndex(nodes, t => t.Name == "class")];
-        var ns = (string)members[Array.FindIndex(nodes, t => t.Name == "ns")];
-        var asm = (string)members[Array.FindIndex(nodes, t => t.Name == "asm")];
+        var @class = Field(nodes, members, "class");
+        var ns = Field(nodes, members, "ns");
+        var asm = Field(nodes, members, "asm");
+
+        static string Field(ReadOnlySpan<TypeTreeRepr> fields, object[] values, string name)
+        {
+            for (var i = 0; i < fields.Length; i++)
+                if (fields[i].Name == name)
+                    return (string)values[i];
+            throw new InvalidDataException($"Missing managed reference field '{name}'.");
+        }
         
         if (string.IsNullOrEmpty(@class))
             return  null;
@@ -207,47 +216,38 @@ public class NodeData
         throw new InvalidOperationException($"ReferencedObject type {@class} not found in SerializedFile metadata RefTypes.");
     }
     
-    private static bool IsCsharpPrim(NodeKind kind) => kind is NodeKind.SInt8 or NodeKind.UInt8 or NodeKind.Int16
-        or NodeKind.UInt16 or NodeKind.Int32 or NodeKind.UInt32 or NodeKind.Int64 or NodeKind.UInt64
-        or NodeKind.Single or NodeKind.Double or NodeKind.String;
+    private static bool IsCsharpPrim(NodeType type) => type is NodeType.Int8 or NodeType.UInt8 or NodeType.Int16
+        or NodeType.UInt16 or NodeType.Int32 or NodeType.UInt32 or NodeType.Int64 or NodeType.UInt64
+        or NodeType.Single or NodeType.Double or NodeType.String;
     
-    private static readonly object[] BoxedBytes = Enumerable.Range(0, 256).Select(i => (object)(byte)i).ToArray();
     private static readonly object BoxedFalse = false;
     private static readonly object BoxedTrue = true;
 
-    // for char and bool vectors
-    private static object[] ReadByteSlots(IReader reader, NodeKind kind, int count)
+    private static object[] ReadBooleanSlots(IReader reader, int count)
     {
         var bytes = reader.ReadSpan(count);
         if (bytes.Length != count) throw new EndOfStreamException();
         var slots = new object[count];
-        if (kind == NodeKind.Char)
-        {
-            for (int i = 0; i < slots.Length; i++) slots[i] = BoxedBytes[bytes[i]];
-        }
-        else
-        {
-            for (int i = 0; i < slots.Length; i++) slots[i] = bytes[i] == 0 ? BoxedFalse : BoxedTrue;
-        }
+        for (int i = 0; i < slots.Length; i++) slots[i] = bytes[i] == 0 ? BoxedFalse : BoxedTrue;
         return slots;
     }
     
-    private static (NodeKind Kind, int Leaves)? IsPrimArray(TypeTreeRepr element)
+    private static (NodeType Kind, int Leaves)? IsPrimArray(TypeTreeRepr element)
     {
-        if (element.Kind != NodeKind.Class || element.RequiresAlign || element.SubNodes.Length == 0)
+        if (element.Type != NodeType.Class || element.RequiresAlign || element.SubNodes.Length == 0)
             return null;
 
         if (!PreDefinedTypeTable.ByExactName.TryGetValue(element.TypeName, out var predefined) || !predefined.Type.IsValueType)
             return null;
 
-        NodeKind? kind = null;
+        NodeType? kind = null;
         var leaves = 0;
         foreach (var member in element.SubNodes)
         {
-            if (!IsCsharpPrim(member.Kind) || member.Kind == NodeKind.String || member.RequiresAlign || member.SubNodes.Length != 0)
+            if (!IsCsharpPrim(member.Type) || member.Type == NodeType.String || member.RequiresAlign || member.SubNodes.Length != 0)
                 return null;
-            if (kind is null) kind = member.Kind;
-            else if (kind != member.Kind) return null;
+            if (kind is null) kind = member.Type;
+            else if (kind != member.Type) return null;
             leaves++;
         }
 
@@ -272,16 +272,16 @@ public class NodeData
 
         return flat.Kind switch
         {
-            NodeKind.SInt8 => Cast<sbyte, T>((sbyte[])value),
-            NodeKind.UInt8 => Cast<byte, T>((byte[])value),
-            NodeKind.Int16 => Cast<short, T>((short[])value),
-            NodeKind.UInt16 => Cast<ushort, T>((ushort[])value),
-            NodeKind.Int32 => Cast<int, T>((int[])value),
-            NodeKind.UInt32 => Cast<uint, T>((uint[])value),
-            NodeKind.Int64 => Cast<long, T>((long[])value),
-            NodeKind.UInt64 => Cast<ulong, T>((ulong[])value),
-            NodeKind.Single => Cast<float, T>((float[])value),
-            NodeKind.Double => Cast<double, T>((double[])value),
+            NodeType.Int8 => Cast<sbyte, T>((sbyte[])value),
+            NodeType.UInt8 => Cast<byte, T>((byte[])value),
+            NodeType.Int16 => Cast<short, T>((short[])value),
+            NodeType.UInt16 => Cast<ushort, T>((ushort[])value),
+            NodeType.Int32 => Cast<int, T>((int[])value),
+            NodeType.UInt32 => Cast<uint, T>((uint[])value),
+            NodeType.Int64 => Cast<long, T>((long[])value),
+            NodeType.UInt64 => Cast<ulong, T>((ulong[])value),
+            NodeType.Single => Cast<float, T>((float[])value),
+            NodeType.Double => Cast<double, T>((double[])value),
             _ => throw new NotSupportedException($"A {flat.Kind} run is not a scalar"),
         };
     }
@@ -298,16 +298,16 @@ public class NodeData
 
         return flat.Kind switch
         {
-            NodeKind.SInt8 => Cast<T, sbyte>(values),
-            NodeKind.UInt8 => Cast<T, byte>(values),
-            NodeKind.Int16 => Cast<T, short>(values),
-            NodeKind.UInt16 => Cast<T, ushort>(values),
-            NodeKind.Int32 => Cast<T, int>(values),
-            NodeKind.UInt32 => Cast<T, uint>(values),
-            NodeKind.Int64 => Cast<T, long>(values),
-            NodeKind.UInt64 => Cast<T, ulong>(values),
-            NodeKind.Single => Cast<T, float>(values),
-            NodeKind.Double => Cast<T, double>(values),
+            NodeType.Int8 => Cast<T, sbyte>(values),
+            NodeType.UInt8 => Cast<T, byte>(values),
+            NodeType.Int16 => Cast<T, short>(values),
+            NodeType.UInt16 => Cast<T, ushort>(values),
+            NodeType.Int32 => Cast<T, int>(values),
+            NodeType.UInt32 => Cast<T, uint>(values),
+            NodeType.Int64 => Cast<T, long>(values),
+            NodeType.UInt64 => Cast<T, ulong>(values),
+            NodeType.Single => Cast<T, float>(values),
+            NodeType.Double => Cast<T, double>(values),
             _ => throw new NotSupportedException($"A {flat.Kind} run is not a scalar"),
         };
     }
@@ -330,7 +330,7 @@ public class NodeData
     }
 
     /// <summary>Reads a vector of same-kinded structures as one run of its scalars.</summary>
-    private static object ReadPrimArray(IReader reader, TypeTreeRepr element, int count, (NodeKind Kind, int Leaves) flat)
+    private static object ReadPrimArray(IReader reader, TypeTreeRepr element, int count, (NodeType Kind, int Leaves) flat)
     {
         ArrayBounds.Elements(reader, count, flat.Leaves, "vector");
 
@@ -342,33 +342,33 @@ public class NodeData
 
         return flat.Kind switch
         {
-            NodeKind.SInt8 => ReadCsharpPrimArray<sbyte>(reader, element, (int)scalars, 1),
-            NodeKind.UInt8 => ReadCsharpPrimArray<byte>(reader, element, (int)scalars, 1),
-            NodeKind.Int16 => ReadCsharpPrimArray<short>(reader, element, (int)scalars, 2),
-            NodeKind.UInt16 => ReadCsharpPrimArray<ushort>(reader, element, (int)scalars, 2),
-            NodeKind.Int32 => ReadCsharpPrimArray<int>(reader, element, (int)scalars, 4),
-            NodeKind.UInt32 => ReadCsharpPrimArray<uint>(reader, element, (int)scalars, 4),
-            NodeKind.Int64 => ReadCsharpPrimArray<long>(reader, element, (int)scalars, 8),
-            NodeKind.UInt64 => ReadCsharpPrimArray<ulong>(reader, element, (int)scalars, 8),
-            NodeKind.Single => ReadCsharpPrimArray<float>(reader, element, (int)scalars, 4),
-            NodeKind.Double => ReadCsharpPrimArray<double>(reader, element, (int)scalars, 8),
+            NodeType.Int8 => ReadCsharpPrimArray<sbyte>(reader, element, (int)scalars, 1),
+            NodeType.UInt8 => ReadCsharpPrimArray<byte>(reader, element, (int)scalars, 1),
+            NodeType.Int16 => ReadCsharpPrimArray<short>(reader, element, (int)scalars, 2),
+            NodeType.UInt16 => ReadCsharpPrimArray<ushort>(reader, element, (int)scalars, 2),
+            NodeType.Int32 => ReadCsharpPrimArray<int>(reader, element, (int)scalars, 4),
+            NodeType.UInt32 => ReadCsharpPrimArray<uint>(reader, element, (int)scalars, 4),
+            NodeType.Int64 => ReadCsharpPrimArray<long>(reader, element, (int)scalars, 8),
+            NodeType.UInt64 => ReadCsharpPrimArray<ulong>(reader, element, (int)scalars, 8),
+            NodeType.Single => ReadCsharpPrimArray<float>(reader, element, (int)scalars, 4),
+            NodeType.Double => ReadCsharpPrimArray<double>(reader, element, (int)scalars, 8),
             _ => throw new NotSupportedException($"A {flat.Kind} run is not a scalar"),
         };
     }
 
-    private static object ReadCsharpPrimArray(IReader reader, TypeTreeRepr element, int count) => element.Kind switch
+    private static object ReadCsharpPrimArray(IReader reader, TypeTreeRepr element, int count) => element.Type switch
     {
-        NodeKind.SInt8 => ReadCsharpPrimArray<sbyte>(reader, element, count, 1),
-        NodeKind.UInt8 => ReadCsharpPrimArray<byte>(reader, element, count, 1),
-        NodeKind.Int16 => ReadCsharpPrimArray<short>(reader, element, count, 2),
-        NodeKind.UInt16 => ReadCsharpPrimArray<ushort>(reader, element, count, 2),
-        NodeKind.Int32 => ReadCsharpPrimArray<int>(reader, element, count, 4),
-        NodeKind.UInt32 => ReadCsharpPrimArray<uint>(reader, element, count, 4),
-        NodeKind.Int64 => ReadCsharpPrimArray<long>(reader, element, count, 8),
-        NodeKind.UInt64 => ReadCsharpPrimArray<ulong>(reader, element, count, 8),
-        NodeKind.Single => ReadCsharpPrimArray<float>(reader, element, count, 4),
-        NodeKind.Double => ReadCsharpPrimArray<double>(reader, element, count, 8),
-        NodeKind.String => ReadStringArray(reader, element, count),
+        NodeType.Int8 => ReadCsharpPrimArray<sbyte>(reader, element, count, 1),
+        NodeType.UInt8 => ReadCsharpPrimArray<byte>(reader, element, count, 1),
+        NodeType.Int16 => ReadCsharpPrimArray<short>(reader, element, count, 2),
+        NodeType.UInt16 => ReadCsharpPrimArray<ushort>(reader, element, count, 2),
+        NodeType.Int32 => ReadCsharpPrimArray<int>(reader, element, count, 4),
+        NodeType.UInt32 => ReadCsharpPrimArray<uint>(reader, element, count, 4),
+        NodeType.Int64 => ReadCsharpPrimArray<long>(reader, element, count, 8),
+        NodeType.UInt64 => ReadCsharpPrimArray<ulong>(reader, element, count, 8),
+        NodeType.Single => ReadCsharpPrimArray<float>(reader, element, count, 4),
+        NodeType.Double => ReadCsharpPrimArray<double>(reader, element, count, 8),
+        NodeType.String => ReadStringArray(reader, element, count),
         _ => Array.Empty<NodeData>(),
     };
 
@@ -434,48 +434,45 @@ public class NodeData
     public static void WriteValue(IWriter writer, TypeTreeRepr current, object value, SerializedFile? sourceFile = null, bool hasRegistered = false)
     {
         var align = current.RequiresAlign;
-        switch (current.Kind)
+        switch (current.Type)
         {
-            case NodeKind.SInt8:
+            case NodeType.Int8:
                 writer.WriteInt8((sbyte)value);
                 break;
-            case NodeKind.UInt8:
+            case NodeType.UInt8:
                 writer.WriteUInt8((byte)value);
                 break;
-            case NodeKind.Char:
-                writer.WriteByte((byte)value);
-                break;
-            case NodeKind.Int16:
+            case NodeType.Int16:
                 writer.WriteInt16((short)value);
                 break;
-            case NodeKind.UInt16:
+            case NodeType.UInt16:
                 writer.WriteUInt16((ushort)value);
                 break;
-            case NodeKind.Int32:
+            case NodeType.Int32:
                 writer.WriteInt32((int)value);
                 break;
-            case NodeKind.UInt32:
+            case NodeType.UInt32:
                 writer.WriteUInt32((uint)value);
                 break;
-            case NodeKind.Int64:
+            case NodeType.Int64:
                 writer.WriteInt64((long)value);
                 break;
-            case NodeKind.UInt64:
+            case NodeType.UInt64:
                 writer.WriteUInt64((ulong)value);
                 break;
-            case NodeKind.Single:
+            case NodeType.Single:
                 writer.WriteSingle((float)value);
                 break;
-            case NodeKind.Double:
+            case NodeType.Double:
                 writer.WriteDouble((double)value);
                 break;
-            case NodeKind.Boolean:
+            case NodeType.Boolean:
                 writer.WriteBoolean((bool)value);
                 break;
-            case NodeKind.String:
+            case NodeType.String:
                 writer.WriteSizedString((string)value);
                 break;
-            case NodeKind.Map:
+            case NodeType.Map:
                 {
                     var pair = current.Element;
                     var first = pair.SubNodes[0];
@@ -490,13 +487,14 @@ public class NodeData
                     }
                     break;
                 }
-            case NodeKind.TypelessData:
+            case NodeType.TypelessData:
                 ((TypelessData)value).Write(writer);
                 break;
-            case NodeKind.Array:
+            case NodeType.Vector:
+            case NodeType.Array:
                 {
                     var element = current.Element;
-                    if (IsCsharpPrim(element.Kind))
+                    if (IsCsharpPrim(element.Type))
                     {
                         WriteCsharpPrimArray(writer, element, value);
                         break;
@@ -533,9 +531,9 @@ public class NodeData
                         foreach (var (subNode, i) in subNodes.WithIndex())
                         {
                             if (subNode.Name == "type") typeIndex = i;
-                            if (subNode.TypeName == "ReferencedObjectData")
+                            if (subNode.IsReferencedObjectData)
                             {
-                                var refTypeNode = GetRefTypeNode((object[])members[typeIndex], subNodes[typeIndex].SubNodes, sourceFile);
+                                var refTypeNode = GetRefTypeNode((object[])members[typeIndex], subNodes[typeIndex].SubNodes.AsSpan(), sourceFile);
                                 if (refTypeNode == null) continue;
                                 WriteValue(writer, refTypeNode, members[i], sourceFile, hasRegistered);
                             }
@@ -549,7 +547,7 @@ public class NodeData
                     
                     foreach (var (subNode, i) in subNodes.WithIndex())
                     {
-                        if (subNode.TypeName == "ManagedReferencesRegistry")
+                        if (subNode.IsManagedReferencesRegistry)
                         {
                             if (hasRegistered)
                                 continue;
@@ -567,21 +565,21 @@ public class NodeData
     private static void WriteCsharpPrimArray(IWriter writer, TypeTreeRepr element, object value)
     {
         var align = element.RequiresAlign;
-        switch (element.Kind)
+        switch (element.Type)
         {
-            case NodeKind.SInt8: WriteCsharpPrimArray(writer, (sbyte[])value, 1, align, static (w, v) => w.WriteInt8(v)); break;
-            case NodeKind.UInt8: WriteCsharpPrimArray(writer, (byte[])value, 1, align, static (w, v) => w.WriteUInt8(v)); break;
-            case NodeKind.Int16: WriteCsharpPrimArray(writer, (short[])value, 2, align, static (w, v) => w.WriteInt16(v)); break;
-            case NodeKind.UInt16: WriteCsharpPrimArray(writer, (ushort[])value, 2, align, static (w, v) => w.WriteUInt16(v)); break;
-            case NodeKind.Int32: WriteCsharpPrimArray(writer, (int[])value, 4, align, static (w, v) => w.WriteInt32(v)); break;
-            case NodeKind.UInt32: WriteCsharpPrimArray(writer, (uint[])value, 4, align, static (w, v) => w.WriteUInt32(v)); break;
-            case NodeKind.Int64: WriteCsharpPrimArray(writer, (long[])value, 8, align, static (w, v) => w.WriteInt64(v)); break;
-            case NodeKind.UInt64: WriteCsharpPrimArray(writer, (ulong[])value, 8, align, static (w, v) => w.WriteUInt64(v)); break;
-            case NodeKind.Single: WriteCsharpPrimArray(writer, (float[])value, 4, align, static (w, v) => w.WriteSingle(v)); break;
-            case NodeKind.Double: WriteCsharpPrimArray(writer, (double[])value, 8, align, static (w, v) => w.WriteDouble(v)); break;
-            case NodeKind.String: WriteStringRun(writer, (string[])value, align); break;
+            case NodeType.Int8: WriteCsharpPrimArray(writer, (sbyte[])value, 1, align, static (w, v) => w.WriteInt8(v)); break;
+            case NodeType.UInt8: WriteCsharpPrimArray(writer, (byte[])value, 1, align, static (w, v) => w.WriteUInt8(v)); break;
+            case NodeType.Int16: WriteCsharpPrimArray(writer, (short[])value, 2, align, static (w, v) => w.WriteInt16(v)); break;
+            case NodeType.UInt16: WriteCsharpPrimArray(writer, (ushort[])value, 2, align, static (w, v) => w.WriteUInt16(v)); break;
+            case NodeType.Int32: WriteCsharpPrimArray(writer, (int[])value, 4, align, static (w, v) => w.WriteInt32(v)); break;
+            case NodeType.UInt32: WriteCsharpPrimArray(writer, (uint[])value, 4, align, static (w, v) => w.WriteUInt32(v)); break;
+            case NodeType.Int64: WriteCsharpPrimArray(writer, (long[])value, 8, align, static (w, v) => w.WriteInt64(v)); break;
+            case NodeType.UInt64: WriteCsharpPrimArray(writer, (ulong[])value, 8, align, static (w, v) => w.WriteUInt64(v)); break;
+            case NodeType.Single: WriteCsharpPrimArray(writer, (float[])value, 4, align, static (w, v) => w.WriteSingle(v)); break;
+            case NodeType.Double: WriteCsharpPrimArray(writer, (double[])value, 8, align, static (w, v) => w.WriteDouble(v)); break;
+            case NodeType.String: WriteStringRun(writer, (string[])value, align); break;
             default:
-                throw new NotSupportedException($"A {element.Kind} vector is not written as a run.");
+                throw new NotSupportedException($"A {element.Type} vector is not written as a run.");
         }
     }
 
@@ -589,21 +587,21 @@ public class NodeData
     /// Writes a vector of same-kinded structures back: the count is the element count, while the run holds one value per
     /// scalar, so the two differ by how many scalars an element is.
     /// </summary>
-    private static void WritePrimArray(IWriter writer, TypeTreeRepr element, object value, (NodeKind Kind, int Leaves) flat)
+    private static void WritePrimArray(IWriter writer, TypeTreeRepr element, object value, (NodeType Kind, int Leaves) flat)
     {
         var align = element.RequiresAlign;
         switch (flat.Kind)
         {
-            case NodeKind.SInt8: WriteShape(writer, (sbyte[])value, flat.Leaves, 1, align, static (w, v) => w.WriteInt8(v)); break;
-            case NodeKind.UInt8: WriteShape(writer, (byte[])value, flat.Leaves, 1, align, static (w, v) => w.WriteUInt8(v)); break;
-            case NodeKind.Int16: WriteShape(writer, (short[])value, flat.Leaves, 2, align, static (w, v) => w.WriteInt16(v)); break;
-            case NodeKind.UInt16: WriteShape(writer, (ushort[])value, flat.Leaves, 2, align, static (w, v) => w.WriteUInt16(v)); break;
-            case NodeKind.Int32: WriteShape(writer, (int[])value, flat.Leaves, 4, align, static (w, v) => w.WriteInt32(v)); break;
-            case NodeKind.UInt32: WriteShape(writer, (uint[])value, flat.Leaves, 4, align, static (w, v) => w.WriteUInt32(v)); break;
-            case NodeKind.Int64: WriteShape(writer, (long[])value, flat.Leaves, 8, align, static (w, v) => w.WriteInt64(v)); break;
-            case NodeKind.UInt64: WriteShape(writer, (ulong[])value, flat.Leaves, 8, align, static (w, v) => w.WriteUInt64(v)); break;
-            case NodeKind.Single: WriteShape(writer, (float[])value, flat.Leaves, 4, align, static (w, v) => w.WriteSingle(v)); break;
-            case NodeKind.Double: WriteShape(writer, (double[])value, flat.Leaves, 8, align, static (w, v) => w.WriteDouble(v)); break;
+            case NodeType.Int8: WriteShape(writer, (sbyte[])value, flat.Leaves, 1, align, static (w, v) => w.WriteInt8(v)); break;
+            case NodeType.UInt8: WriteShape(writer, (byte[])value, flat.Leaves, 1, align, static (w, v) => w.WriteUInt8(v)); break;
+            case NodeType.Int16: WriteShape(writer, (short[])value, flat.Leaves, 2, align, static (w, v) => w.WriteInt16(v)); break;
+            case NodeType.UInt16: WriteShape(writer, (ushort[])value, flat.Leaves, 2, align, static (w, v) => w.WriteUInt16(v)); break;
+            case NodeType.Int32: WriteShape(writer, (int[])value, flat.Leaves, 4, align, static (w, v) => w.WriteInt32(v)); break;
+            case NodeType.UInt32: WriteShape(writer, (uint[])value, flat.Leaves, 4, align, static (w, v) => w.WriteUInt32(v)); break;
+            case NodeType.Int64: WriteShape(writer, (long[])value, flat.Leaves, 8, align, static (w, v) => w.WriteInt64(v)); break;
+            case NodeType.UInt64: WriteShape(writer, (ulong[])value, flat.Leaves, 8, align, static (w, v) => w.WriteUInt64(v)); break;
+            case NodeType.Single: WriteShape(writer, (float[])value, flat.Leaves, 4, align, static (w, v) => w.WriteSingle(v)); break;
+            case NodeType.Double: WriteShape(writer, (double[])value, flat.Leaves, 8, align, static (w, v) => w.WriteDouble(v)); break;
             default:
                 throw new NotSupportedException($"A {flat.Kind} vector of structures is not written as a run.");
         }
