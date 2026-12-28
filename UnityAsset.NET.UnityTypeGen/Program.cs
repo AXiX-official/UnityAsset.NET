@@ -1,6 +1,4 @@
 using System.Diagnostics;
-using AssetRipper.Tpk;
-using AssetRipper.Tpk.TypeTrees;
 using UnityAsset.NET.TypeTreeHelper;
 
 namespace UnityAsset.NET.UnityTypeGen;
@@ -25,27 +23,13 @@ class Program
         else
             Console.WriteLine($"Interface schema table: {schemaTablePath}");
         
-        var tpkFile = TpkFile.FromFile(tpkFilePath);
-        var blob = tpkFile.GetDataBlob();
-        
-        Debug.Assert(blob is TpkTypeTreeBlob);
+        var catalog = TpkTypeTreeCatalog.Open(tpkFilePath);
+        var time = Stopwatch.StartNew();
+        var history = catalog.GetRootTypeHistory(minimalVersionStr);
 
-        if (blob is TpkTypeTreeBlob tpkTypeTreeBlob)
-        {
-            var time = Stopwatch.StartNew();
-            TpkUnityTreeNodeFactory.Init(tpkTypeTreeBlob);
-            var rootTypeNodesMap = TpkUnityTreeNodeFactory.GetRootTypeNodesAfterVersion(minimalVersionStr);
-
-            var interfaceGenerator = new InterfaceGenerator();
-            InterfaceGenerator.SchemaTablePath = schemaTablePath;
-
-            interfaceGenerator.GenerateInterfaces(outputPath , rootTypeNodesMap);
-            Console.WriteLine($"Generated interfaces in {time.Elapsed} s.");
-        }
-        else
-        {
-            Console.WriteLine($"Unsupported blob type: {blob.GetType().FullName}, expected TpkTypeTreeBlob.");
-        }
+        InterfaceGenerator.SchemaTablePath = schemaTablePath;
+        new InterfaceGenerator().GenerateInterfaces(outputPath, history);
+        Console.WriteLine($"Generated interfaces in {time.Elapsed} s.");
     }
 
     /// <summary>

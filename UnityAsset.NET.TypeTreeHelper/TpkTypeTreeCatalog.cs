@@ -1,92 +1,134 @@
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
+using System.Collections.Immutable;
 using AssetRipper.Primitives;
 using AssetRipper.Tpk;
 using AssetRipper.Tpk.TypeTrees;
 
 namespace UnityAsset.NET.TypeTreeHelper;
 
+/// <summary>Release type trees for one TPK, shared across version queries.</summary>
 public sealed class TpkTypeTreeCatalog
 {
     private readonly TpkTypeTreeBlob _blob;
-    private readonly ConcurrentDictionary<string, IReadOnlyDictionary<string, TypeTreeRepr>> _rootsByVersion;
+    private readonly TypeTreeRepr?[] _nodes;
+    private readonly ConcurrentDictionary<UnityVersion, IReadOnlyDictionary<string, TypeTreeRepr>> _rootsByVersion = new();
 
-    private TpkTypeTreeCatalog(TpkTypeTreeBlob blob)
+    /// <summary>The catalog borrows the blob. Its buffers and class histories must stay unchanged.</summary>
+    public TpkTypeTreeCatalog(TpkTypeTreeBlob blob)
     {
+        ArgumentNullException.ThrowIfNull(blob);
         _blob = blob;
-        _rootsByVersion = new ConcurrentDictionary<string, IReadOnlyDictionary<string, TypeTreeRepr>>();
+        _nodes = new TypeTreeRepr?[blob.NodeBuffer.Count];
     }
 
-    /// <summary>
-    /// Opens tpk file form disk and reads the type tree blob from it.
-    /// </summary>
     public static TpkTypeTreeCatalog Open(string path)
     {
-        ArgumentException.ThrowIfNullOrEmpty(path);
+        var data = TpkFile.FromFile(Path.GetFullPath(path)).GetDataBlob();
+        if (data is not TpkTypeTreeBlob blob)
+            throw new InvalidDataException($"Expected a type tree TPK, got {data.GetType().Name}.");
 
-        var fullPath = Path.GetFullPath(path);
-
-        var dataBlob = TpkFile.FromFile(fullPath).GetDataBlob();
-        if (dataBlob is not TpkTypeTreeBlob blob)
-        {
-            throw new Exception(
-                $"Unsupported blob type: {dataBlob.GetType().FullName ?? "null"}, expected TpkTypeTreeBlob.");
-        }
-        
         return new TpkTypeTreeCatalog(blob);
     }
 
-    /// <summary>
-    /// Get the root type trees of one Unity version, keyed by class name.
-    /// </summary>
-    public IReadOnlyDictionary<string, TypeTreeRepr> GetRootTypeNodes(string unityVersion)
+    public IReadOnlyDictionary<string, TypeTreeRepr> GetRootTypeNodes(string unityVersion) =>
+        GetRootTypeNodes(ParseVersion(unityVersion));
+
+    /// <summary>Returns only classes with a release root in the interval containing the requested version.</summary>
+    public IReadOnlyDictionary<string, TypeTreeRepr> GetRootTypeNodes(UnityVersion version) =>
+        _rootsByVersion.GetOrAdd(version, BuildRootTypeNodes);
+
+    private IReadOnlyDictionary<string, TypeTreeRepr> BuildRootTypeNodes(UnityVersion version)
     {
-        ArgumentException.ThrowIfNullOrEmpty(unityVersion);
-
-        return _rootsByVersion.GetOrAdd(unityVersion, BuildRootTypeNodes);
-    }
-
-    private IReadOnlyDictionary<string, TypeTreeRepr> BuildRootTypeNodes(string unityVersion)
-    {
-        UnityVersion.TryParse(unityVersion, out var version, out _);
-
-        var rootTypeNodesMap = new Dictionary<string, ushort>(StringComparer.Ordinal);
-
+        var roots = new Dictionary<string, TypeTreeRepr>(StringComparer.Ordinal);
         foreach (var info in _blob.ClassInformation)
         {
-            var isSupportedVersion = false;
+            var index = FindActiveIndex(info, version);
+            if (index < 0)
+                continue;
 
-            // Classes are sorted by version.
-            for (var i = 0; i < info.Classes.Count; i++)
+            var entry = info.Classes[index].Value;
+            if (entry is not null && entry.Flags.HasReleaseRootNode())
+                roots[_blob.StringBuffer[entry.Name]] = GetNode(entry.ReleaseRootNode);
+        }
+
+        return roots.ToFrozenDictionary(StringComparer.Ordinal);
+    }
+
+    public IReadOnlyDictionary<string, IReadOnlyList<(UnityVersion Version, TypeTreeRepr Node)>>
+        GetRootTypeHistory(string minimumVersion) => GetRootTypeHistory(ParseVersion(minimumVersion));
+
+    /// <summary>Includes the layout active at the minimum and all later release layouts, with original start versions.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<(UnityVersion Version, TypeTreeRepr Node)>>
+        GetRootTypeHistory(UnityVersion minimumVersion)
+    {
+        var history = new Dictionary<string, HashSet<(UnityVersion Version, ushort Index)>>(StringComparer.Ordinal);
+        foreach (var info in _blob.ClassInformation)
+        {
+            var start = Math.Max(0, FindActiveIndex(info, minimumVersion));
+            for (var i = start; i < info.Classes.Count; i++)
             {
-                var (_, unityClass) = info.Classes[i];
-                if (!isSupportedVersion && i < info.Classes.Count - 1)
-                {
-                    var (nextVersion, _) = info.Classes[i + 1];
-                    if (version < nextVersion)
-                        isSupportedVersion = true;
-                    else
-                        continue;
-                }
-
-                if (unityClass is null)
+                var (version, entry) = info.Classes[i];
+                if (entry is null || !entry.Flags.HasReleaseRootNode())
                     continue;
 
-                var name = _blob.StringBuffer[unityClass.Name];
-                if ((unityClass.Flags & TpkUnityClassFlags.HasReleaseRootNode) == 0)
-                    continue;
-
-                rootTypeNodesMap[name] = unityClass.ReleaseRootNode;
-
-                if (isSupportedVersion)
-                    break;
+                var name = _blob.StringBuffer[entry.Name];
+                if (!history.TryGetValue(name, out var entries))
+                    history.Add(name, entries = []);
+                entries.Add((version, entry.ReleaseRootNode));
             }
         }
 
-        var cacheNodes = new TypeTreeRepr?[_blob.NodeBuffer.Count];
-        
-        return rootTypeNodesMap.ToDictionary(
+        return history.ToDictionary(
             pair => pair.Key,
-            pair => TypeTreeRepr.Create(_blob, pair.Value, cacheNodes),
-            StringComparer.Ordinal);
+            pair => (IReadOnlyList<(UnityVersion, TypeTreeRepr)>)pair.Value
+                .OrderBy(item => item.Version)
+                .Select(item => (item.Version, GetNode(item.Index))).ToImmutableArray(),
+            StringComparer.Ordinal).AsReadOnly();
+    }
+
+    // Each record covers [start, next start), including records where the class is absent.
+    // The insertion point after all starts <= version is one past the active record.
+    private static int FindActiveIndex(TpkClassInformation info, UnityVersion version)
+    {
+        int low = 0, high = info.Classes.Count;
+        while (low < high)
+        {
+            var middle = low + (high - low) / 2;
+            if (version < info.Classes[middle].Key)
+                high = middle;
+            else
+                low = middle + 1;
+        }
+
+        return low - 1;
+    }
+
+    private TypeTreeRepr GetNode(ushort index)
+    {
+        ref var slot = ref _nodes[index];
+        if (Volatile.Read(ref slot) is { } cached)
+            return cached;
+
+        var node = _blob.NodeBuffer[index];
+        var data = new TypeTreeNodeData(
+            node.Version, (TypeTreeNodeFlags)node.TypeFlags, node.ByteSize, (TransferMetaFlags)node.MetaFlag,
+            RefTypeHash: 0, // TPK nodes have no RefTypeHash.
+            TypeName: _blob.StringBuffer[node.TypeName],
+            Name: _blob.StringBuffer[node.Name]);
+        var children = ImmutableArray.CreateBuilder<TypeTreeRepr>(node.SubNodes.Length);
+        foreach (var child in node.SubNodes)
+            children.Add(GetNode(child));
+
+        var result = TypeTreeRepr.Intern(data, children.MoveToImmutable());
+        return Interlocked.CompareExchange(ref slot, result, null) ?? result;
+    }
+
+    private static UnityVersion ParseVersion(string value)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(value);
+        if (!UnityVersion.TryParse(value, out var version, out _))
+            throw new FormatException($"Invalid Unity version '{value}'.");
+        return version;
     }
 }

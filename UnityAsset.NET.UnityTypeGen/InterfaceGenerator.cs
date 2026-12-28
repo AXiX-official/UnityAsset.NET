@@ -50,7 +50,7 @@ public class InterfaceGenerator
         ["ITransform"] = ["IComponent"],
     };
     
-    public void GenerateInterfaces(string outputDirectory, Dictionary<string, List<(UnityVersion, TypeTreeRepr)>> rootTypeNodesMap)
+    public void GenerateInterfaces(string outputDirectory, IReadOnlyDictionary<string, IReadOnlyList<(UnityVersion, TypeTreeRepr)>> rootTypeNodesMap)
     {
         ValidateNamedFields(rootTypeNodesMap);
         _referencedInterfaces.Clear();
@@ -435,7 +435,7 @@ public class InterfaceGenerator
         }
     }
 
-    private static void ValidateNamedFields(Dictionary<string, List<(UnityVersion, TypeTreeRepr)>> rootTypeNodesMap)
+    private static void ValidateNamedFields(IReadOnlyDictionary<string, IReadOnlyList<(UnityVersion, TypeTreeRepr)>> rootTypeNodesMap)
     {
         foreach (var (className, nodes) in rootTypeNodesMap)
         foreach (var (version, node) in nodes)

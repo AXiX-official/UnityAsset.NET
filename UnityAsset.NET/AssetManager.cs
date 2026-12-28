@@ -340,7 +340,7 @@ public class AssetManager : IUnitySession, IDisposable
             .OrderBy(pair => pair.Key, StringComparer.Ordinal)
             .Select(pair => (SerializedFile)pair.Value);
 
-    internal static Dictionary<Hash128, UnityTypeSource> CollectTypeCatalog(
+    private static Dictionary<Hash128, UnityTypeSource> CollectTypeCatalog(
         IEnumerable<SerializedFile> files,
         Func<string, IReadOnlyDictionary<string, TypeTreeRepr>> openTpkRoots,
         ErrorPolicy missingType,
@@ -348,13 +348,13 @@ public class AssetManager : IUnitySession, IDisposable
         IDictionary<Hash128, string> unreadable)
     {
         var catalog = new Dictionary<Hash128, UnityTypeSource>();
-        var tpkRootsByVersion = new Dictionary<string, IReadOnlyDictionary<string, TypeTreeRepr>>();
         var missingTypes = new List<(string ClassName, Hash128 Hash)>();
 
         foreach (var file in files)
         {
             var unityVersion = file.Metadata.UnityVersion;
             var typeTreeEnabled = file.Metadata.TypeTreeEnabled;
+            IReadOnlyDictionary<string, TypeTreeRepr>? tpkRoots = null;
 
             foreach (var type in file.Metadata.Types)
             {
@@ -372,11 +372,7 @@ public class AssetManager : IUnitySession, IDisposable
                     continue;
                 }
 
-                if (!tpkRootsByVersion.TryGetValue(unityVersion, out var tpkRoots))
-                {
-                    tpkRoots = openTpkRoots(unityVersion);
-                    tpkRootsByVersion[unityVersion] = tpkRoots;
-                }
+                tpkRoots ??= openTpkRoots(unityVersion);
 
                 if (tpkRoots.TryGetValue(typeName, out var tpkRepr))
                     catalog[type.TypeHash] = new UnityTypeSource(typeName, unityVersion, tpkRepr);

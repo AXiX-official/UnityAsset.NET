@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
-using AssetRipper.Tpk.TypeTrees;
 
 namespace UnityAsset.NET.TypeTreeHelper;
 
@@ -84,7 +83,7 @@ public sealed class TypeTreeRepr : IEquatable<TypeTreeRepr>
     public static TypeTreeRepr Create(TypeTreeNodeData data, TypeTreeRepr[] subNodes) =>
         Intern(data, ImmutableArray.CreateRange(subNodes));
 
-    private static TypeTreeRepr Intern(TypeTreeNodeData data, ImmutableArray<TypeTreeRepr> children)
+    internal static TypeTreeRepr Intern(TypeTreeNodeData data, ImmutableArray<TypeTreeRepr> children)
     {
         var candidate = new TypeTreeRepr(data, children);
         return Cache.GetOrAdd(candidate, candidate);
@@ -104,25 +103,5 @@ public sealed class TypeTreeRepr : IEquatable<TypeTreeRepr>
         foreach (var child in SubNodes)
             foreach (var item in child.Traverse((byte)(level + 1)))
                 yield return item;
-    }
-
-    internal static TypeTreeRepr Create(TpkTypeTreeBlob blob, ushort index, TypeTreeRepr?[]? cache = null)
-    {
-        if (cache?[index] is { } cached)
-            return cached;
-
-        var node = blob.NodeBuffer[index];
-        var data = new TypeTreeNodeData(
-            node.Version, (TypeTreeNodeFlags)node.TypeFlags, node.ByteSize, (TransferMetaFlags)node.MetaFlag,
-            RefTypeHash: 0, // TPK nodes have no RefTypeHash.
-            TypeName: blob.StringBuffer[node.TypeName],
-            Name: blob.StringBuffer[node.Name]);
-        var children = ImmutableArray.CreateBuilder<TypeTreeRepr>(node.SubNodes.Length);
-        foreach (var child in node.SubNodes)
-            children.Add(Create(blob, child, cache));
-        var repr = Intern(data, children.MoveToImmutable());
-        if (cache is not null)
-            cache[index] = repr;
-        return repr;
     }
 }

@@ -4,7 +4,7 @@ namespace UnityAsset.NET.TypeTreeHelper.Model;
 
 public static class UnitySchemaBuilder
 {
-    public static UnityTypeSchema Build(string name, List<(UnityVersion version, TypeTreeRepr node)> trees)
+    public static UnityTypeSchema Build(string name, IReadOnlyList<(UnityVersion version, TypeTreeRepr node)> trees)
     {
         var versions = new List<UnityClassVersion>(trees.Count);
         foreach (var (version, tree) in trees)
