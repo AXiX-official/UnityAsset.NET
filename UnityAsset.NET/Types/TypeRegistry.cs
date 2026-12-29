@@ -188,6 +188,12 @@ public sealed class TypeRegistry : IDisposable
             var factories = new ConcurrentDictionary<Hash128, Func<IReader, object>>();
             foreach (var (hash128, source) in typesToGenerate)
             {
+                if (PreDefinedTypeTable.ByUnityTypeName.TryGetValue(source.ClassName, out var predefined))
+                {
+                    factories[hash128] = predefined.Create;
+                    continue;
+                }
+
                 var type = source.TypeTree;
 
                 // A tree with no members is not special: the generator emits a class for it like any other (nothing to
@@ -204,7 +210,7 @@ public sealed class TypeRegistry : IDisposable
                     continue;
                 }
 
-                if (source.ClassName == "MonoBehaviour" || Helper.IsPreDefinedType(type))
+                if (source.ClassName == "MonoBehaviour" || Helper.PreDefinedTypes.Contains(source.ClassName))
                     continue;
 
                 if (missingType == ErrorPolicy.Throw)
@@ -241,9 +247,6 @@ public sealed class TypeRegistry : IDisposable
     {
         ArgumentNullException.ThrowIfNull(type);
         ObjectDisposedException.ThrowIf(_disposed, this);
-
-        if (PreDefinedTypeTable.ByUnityTypeName.TryGetValue(type.ToTypeName(), out var preDefinedType))
-            return preDefinedType.Create;
 
         if (_factories.TryGetValue(type.TypeHash, out var factory))
             return factory;
@@ -340,7 +343,7 @@ public sealed class TypeRegistry : IDisposable
         builder.Append('|').Append(AssemblyNameSpace).Append('|');
 
         foreach (var hex in typesToGenerate.Keys
-                     .Select(static key => ToHex(key))
+                     .Select(static key => key.ToUpperHexString())
                      .OrderBy(static s => s, StringComparer.Ordinal))
         {
             builder.Append(hex).Append(';');
@@ -372,9 +375,6 @@ public sealed class TypeRegistry : IDisposable
 
         return gaps;
     }
-
-    private static string ToHex(Hash128 hash)
-        => hash.data is { Length: > 0 } data ? Convert.ToHexString(data) : "null";
 
     private string? CreateArtifactDirectory(string catalogHash)
     {

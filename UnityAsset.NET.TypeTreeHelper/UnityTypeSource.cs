@@ -1,3 +1,16 @@
 namespace UnityAsset.NET.TypeTreeHelper;
 
-public readonly record struct UnityTypeSource(string ClassName, string UnityVersion, TypeTreeRepr TypeTree);
+public enum UnityTypeSourceKind
+{
+    Embedded,
+    Extracted,
+    Tpk,
+}
+
+/// <summary>A resolved Unity class. Its release tree may start with a base class name.</summary>
+public sealed record UnityTypeSource(
+    int ClassID,
+    string ClassName,
+    string UnityVersion,
+    TypeTreeRepr TypeTree,
+    UnityTypeSourceKind SourceKind);

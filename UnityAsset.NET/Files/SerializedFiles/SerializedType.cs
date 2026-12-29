@@ -17,6 +17,8 @@ public sealed class SerializedType
     public Hash128 TypeHash;
     public Hash128? TypeTreeHash;
     public bool IsRefType;
+    // Captured before an external type tree can populate Nodes.
+    internal bool HasEmbeddedTypeTree { get; }
     public TypeTreeNode[] Nodes;
     public byte[]? StringBufferBytes;
     public int[]? TypeDependencies;
@@ -27,6 +29,7 @@ public sealed class SerializedType
     public SerializedType(Int32 typeId, bool isStrippedType, Int16 scriptTypeIndex, Hash128? scriptIdHash, Hash128 typeHash, bool isRefType, TypeTreeNode[] nodes, byte[]? stringBufferBytes, int[]? typeDependencies, SerializedTypeReference? typeReference, Hash128[] subTreeHashList, Hash128? typeTreeHash)
     {
         TypeID = typeId;
+        HasEmbeddedTypeTree = nodes.Length != 0;
         IsStrippedType = isStrippedType;
         ScriptTypeIndex = scriptTypeIndex;
         ScriptIdHash = scriptIdHash;
@@ -271,9 +274,7 @@ public sealed class SerializedType
 
         var name = ToTypeName();
         var className = string.IsNullOrEmpty(name) ? "(unnamed)" : name;
-        var hash = TypeHash.data is { Length: > 0 } data
-            ? Convert.ToHexString(data)
-            : "(none)";
+        var hash = TypeHash.ToUpperHexString();
 
         return $"{className} (class id {TypeID}, hash {hash})";
     }

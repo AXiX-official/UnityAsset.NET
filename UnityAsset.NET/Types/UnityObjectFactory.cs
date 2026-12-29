@@ -1,3 +1,4 @@
+using UnityAsset.NET.Enums;
 using UnityAsset.NET.Files.SerializedFiles;
 using UnityAsset.NET.IO;
 using UnityAsset.NET.TypeTreeHelper;
@@ -24,7 +25,7 @@ public sealed class UnityObjectFactory
         ArgumentNullException.ThrowIfNull(sType);
 
         // Script classes carry their own type tree, so they are parsed through the catalog instead of generated code.
-        if (sType.ToTypeName() == "MonoBehaviour")
+        if (sType.TypeID == (int)AssetClassID.MonoBehaviour)
         {
             if (!_catalog.TryGetValue(sType.TypeHash, out var source))
                 throw new NotSupportedException(

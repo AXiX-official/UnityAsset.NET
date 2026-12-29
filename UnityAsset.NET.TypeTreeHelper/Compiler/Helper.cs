@@ -258,6 +258,5 @@ public static class Helper
         NodeType.String => ("string", "SizedString"),
         _ => throw new NotSupportedException($"No primitive IO mapping for {type}."),
     };
-    public static bool IsPreDefinedType(TypeTreeRepr current) => PreDefinedTypes.Contains(current.TypeName);
     # endregion
 }

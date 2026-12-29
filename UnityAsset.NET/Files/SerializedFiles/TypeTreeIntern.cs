@@ -15,15 +15,13 @@ public static class TypeTreeIntern
 
     public static TypeTreeEntry GetOrAdd(Hash128 key, TypeTreeNode[] nodes, int typeId)
     {
+        // Only the session can resolve a missing declaration against other files.
         if (nodes.Length == 0)
-            return Store.TryGetValue(key, out var known) ? known : new TypeTreeEntry(nodes, typeId, null);
+            return new TypeTreeEntry(nodes, typeId, null);
 
-        if (Store.TryGetValue(key, out var existing) && existing.HasNodes)
-            return existing;
-
-        var candidate = new TypeTreeEntry(nodes, typeId, nodes[0].ToTypeTreeRepr(nodes));
-        
-        return Store.AddOrUpdate(key, candidate, (_, old) => old.HasNodes ? old : candidate);
+        return Store.GetOrAdd(key, static (_, input) =>
+            new TypeTreeEntry(input.nodes, input.typeId, input.nodes[0].ToTypeTreeRepr(input.nodes)),
+            (nodes, typeId));
     }
 
     public static bool TryGet(Hash128 key, out TypeTreeEntry entry) => Store.TryGetValue(key, out entry);

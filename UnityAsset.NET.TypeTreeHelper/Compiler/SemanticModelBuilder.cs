@@ -19,12 +19,12 @@ public class SemanticModelBuilder
         var version = schema.Versions[0];
         var current = version.Tree;
 
-        if (Helper.IsPreDefinedType(current))
+        if (Helper.PreDefinedTypes.Contains(schema.Name))
             return null;
 
         var name = schema.Name;
         
-        string? inferredInterfaceName = current.TypeName switch
+        string? inferredInterfaceName = schema.Name switch
         {
             "Keyframe" => "IKeyframe`1",
             "AnimationCurve" => "IAnimationCurve`1",
@@ -34,7 +34,7 @@ public class SemanticModelBuilder
         if (inferredInterfaceName is null)
         {
             inferredInterfaceName = $"I{name}";
-            if (!InterfaceSchemaTable.Entries.ContainsKey(inferredInterfaceName) && name != current.ResolvedTypeName)
+            if (!isRootClass && !InterfaceSchemaTable.Entries.ContainsKey(inferredInterfaceName) && name != current.ResolvedTypeName)
                 inferredInterfaceName = $"I{current.ResolvedTypeName}";
         }
 
@@ -72,11 +72,11 @@ public class SemanticModelBuilder
 
         if (interfaceSchema != null)
         {
-            if (current.TypeName == "Keyframe")
+            if (name == "Keyframe")
             {
                 interfaceName = $"IKeyframe<{UnityTypeResolver.GetGenericTypeName(current)}>";
             }
-            else if (current.TypeName == "AnimationCurve")
+            else if (name == "AnimationCurve")
             {
                 interfaceName = $"IAnimationCurve<{UnityTypeResolver.GetGenericTypeName(current)}>";
             }
@@ -156,7 +156,7 @@ public class SemanticModelBuilder
                 GenericTypeSyntax = SyntaxFactory.ParseTypeName(Helper.GetGenericPPtrInterfaceName(genericTypeName))
             };
         }
-        else if (Helper.IsPreDefinedType(node))
+        else if (Helper.PreDefinedTypes.Contains(node.TypeName))
         {
             typeInfo = new PredefinedTypeInfo
             {

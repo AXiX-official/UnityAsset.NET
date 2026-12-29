@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using AssetRipper.Primitives;
@@ -7,18 +6,21 @@ using AssetRipper.Tpk.TypeTrees;
 
 namespace UnityAsset.NET.TypeTreeHelper;
 
+public readonly record struct TpkRootType(int ClassID, string ClassName, TypeTreeRepr TypeTree);
+
 /// <summary>Release type trees for one TPK, shared across version queries.</summary>
 public sealed class TpkTypeTreeCatalog
 {
     private readonly TpkTypeTreeBlob _blob;
     private readonly TypeTreeRepr?[] _nodes;
-    private readonly ConcurrentDictionary<UnityVersion, IReadOnlyDictionary<string, TypeTreeRepr>> _rootsByVersion = new();
+    private readonly FrozenDictionary<int, TpkClassInformation> _classesById;
 
     /// <summary>The catalog borrows the blob. Its buffers and class histories must stay unchanged.</summary>
     public TpkTypeTreeCatalog(TpkTypeTreeBlob blob)
     {
         ArgumentNullException.ThrowIfNull(blob);
         _blob = blob;
+        _classesById = blob.ClassInformation.ToFrozenDictionary(info => info.ID);
         _nodes = new TypeTreeRepr?[blob.NodeBuffer.Count];
     }
 
@@ -31,28 +33,35 @@ public sealed class TpkTypeTreeCatalog
         return new TpkTypeTreeCatalog(blob);
     }
 
-    public IReadOnlyDictionary<string, TypeTreeRepr> GetRootTypeNodes(string unityVersion) =>
-        GetRootTypeNodes(ParseVersion(unityVersion));
+    public bool TryGetRootType(string unityVersion, int classId, out TpkRootType root) =>
+        TryGetRootType(ParseVersion(unityVersion), classId, out root);
 
-    /// <summary>Returns only classes with a release root in the interval containing the requested version.</summary>
-    public IReadOnlyDictionary<string, TypeTreeRepr> GetRootTypeNodes(UnityVersion version) =>
-        _rootsByVersion.GetOrAdd(version, BuildRootTypeNodes);
-
-    private IReadOnlyDictionary<string, TypeTreeRepr> BuildRootTypeNodes(UnityVersion version)
+    /// <summary>Resolves a single class by ID without materializing unrelated layouts.</summary>
+    public bool TryGetRootType(UnityVersion version, int classId, out TpkRootType root)
     {
-        var roots = new Dictionary<string, TypeTreeRepr>(StringComparer.Ordinal);
-        foreach (var info in _blob.ClassInformation)
-        {
-            var index = FindActiveIndex(info, version);
-            if (index < 0)
-                continue;
+        root = default;
+        if (!_classesById.TryGetValue(classId, out var info))
+            return false;
 
-            var entry = info.Classes[index].Value;
-            if (entry is not null && entry.Flags.HasReleaseRootNode())
-                roots[_blob.StringBuffer[entry.Name]] = GetNode(entry.ReleaseRootNode);
-        }
+        var index = FindActiveIndex(info, version);
+        if (index < 0 || info.Classes[index].Value is not { } entry || !entry.Flags.HasReleaseRootNode())
+            return false;
 
-        return roots.ToFrozenDictionary(StringComparer.Ordinal);
+        root = new TpkRootType(classId, _blob.StringBuffer[entry.Name], GetNode(entry.ReleaseRootNode));
+        return true;
+    }
+
+    public IReadOnlyDictionary<int, TpkRootType> GetRootTypes(string unityVersion) =>
+        GetRootTypes(ParseVersion(unityVersion));
+
+    /// <summary>Enumerates all release roots active at the requested version.</summary>
+    public IReadOnlyDictionary<int, TpkRootType> GetRootTypes(UnityVersion version)
+    {
+        var roots = new Dictionary<int, TpkRootType>();
+        foreach (var id in _classesById.Keys)
+            if (TryGetRootType(version, id, out var root))
+                roots.Add(id, root);
+        return roots.AsReadOnly();
     }
 
     public IReadOnlyDictionary<string, IReadOnlyList<(UnityVersion Version, TypeTreeRepr Node)>>
@@ -124,7 +133,7 @@ public sealed class TpkTypeTreeCatalog
         return Interlocked.CompareExchange(ref slot, result, null) ?? result;
     }
 
-    private static UnityVersion ParseVersion(string value)
+    internal static UnityVersion ParseVersion(string value)
     {
         ArgumentException.ThrowIfNullOrEmpty(value);
         if (!UnityVersion.TryParse(value, out var version, out _))

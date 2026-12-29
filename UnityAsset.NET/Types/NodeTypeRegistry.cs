@@ -43,8 +43,8 @@ public sealed class TypeRegistry : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(type);
-        if (PreDefinedTypeTable.ByUnityTypeName.TryGetValue(type.ToTypeName(), out var predefined)) return predefined.Create;
         if (!_catalog.TryGetValue(type.TypeHash, out var source)) throw new NotSupportedException($"Type {type.Describe()} is not in this session's catalog.");
+        if (PreDefinedTypeTable.ByUnityTypeName.TryGetValue(source.ClassName, out var predefined)) return predefined.Create;
         return reader =>
         {
             var result = (NodeObject)NodeAdapters.Create(source.ClassName, new NodeData(reader, source.TypeTree).Value, source.TypeTree, reader);

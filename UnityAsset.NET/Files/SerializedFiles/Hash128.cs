@@ -1,79 +1,52 @@
-using System.Text;
+using System.Buffers.Binary;
 using UnityAsset.NET.IO;
 
 namespace UnityAsset.NET.Files.SerializedFiles;
 
-public struct Hash128 : IEquatable<Hash128>
+public readonly struct Hash128 : IEquatable<Hash128>
 {
-    public readonly byte[] data; //16 bytes
+    private const int Size = 16;
+    // The first byte in the file is the first hex pair, regardless of the stream's byte order.
+    private readonly UInt128 _value;
 
     public Hash128(byte[] data)
     {
-        this.data = data;
-    }
-    public Hash128(IReader reader)
-    {
-        data = reader.ReadBytes(16);
-    }
+        ArgumentNullException.ThrowIfNull(data);
+        if (data.Length != Size)
+            throw new ArgumentException("A Hash128 must contain exactly 16 bytes.", nameof(data));
 
-    public bool IsZero()
-    {
-        if (data == null)
-            return true;
-        foreach (var b in data.AsSpan())
-            if (b != 0)
-                return false;
-        return true;
+        _value = BinaryPrimitives.ReadUInt128BigEndian(data);
     }
 
-    public override string ToString()
+    public Hash128(IReader reader) =>
+        _value = BinaryPrimitives.ReadUInt128BigEndian(reader.ReadSpan(Size));
+
+    /// <summary>Returns a copy in file order. Use CopyTo to reuse an existing buffer.</summary>
+    public byte[] data
     {
-        if (data is null)
-            return string.Empty;
-
-        StringBuilder hex = new StringBuilder(data.Length * 2);
-
-        foreach (byte b in data.AsSpan())
+        get
         {
-            hex.AppendFormat("{0:x2}", b);
-        }
-
-        return hex.ToString();
-    }
-
-    public static Hash128 NewBlankHash()
-    {
-        return new Hash128(new byte[16]);
-    }
-
-    public bool Equals(Hash128 other)
-    {
-        if (ReferenceEquals(data, other.data)) return true;
-        if (data is null || other.data is null) return false;
-        return data.AsSpan().SequenceEqual(other.data.AsSpan());
-    }
-
-    public override bool Equals(object? obj)
-    {
-        return obj is Hash128 other && Equals(other);
-    }
-
-    public override int GetHashCode()
-    {
-        if (data is null || data.Length == 0)
-        {
-            return 0;
-        }
-
-        unchecked
-        {
-            var hash = 17;
-            foreach (var b in data)
-                hash = hash * 31 + b;
-
-            return hash * 31 + data.Length;
+            var bytes = new byte[Size];
+            CopyTo(bytes);
+            return bytes;
         }
     }
 
-    public void Serialize(IWriter writer) => writer.WriteBytes(data);
+    public void CopyTo(Span<byte> destination) =>
+        BinaryPrimitives.WriteUInt128BigEndian(destination, _value);
+
+    public void Serialize(IWriter writer)
+    {
+        Span<byte> bytes = stackalloc byte[Size];
+        CopyTo(bytes);
+        writer.WriteBytes(bytes);
+    }
+
+    public static Hash128 NewBlankHash() => default;
+    public bool IsZero() => _value == 0;
+    public bool Equals(Hash128 other) => _value == other._value;
+    public override bool Equals(object? obj) => obj is Hash128 other && Equals(other);
+    public override int GetHashCode() => _value.GetHashCode();
+    public override string ToString() => _value.ToString("x32");
+    internal string ToUpperHexString() => _value.ToString("X32");
 }

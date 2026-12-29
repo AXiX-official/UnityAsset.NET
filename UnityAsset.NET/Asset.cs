@@ -1,6 +1,7 @@
 using UnityAsset.NET.Files.SerializedFiles;
 using UnityAsset.NET.IO;
 using UnityAsset.NET.IO.Reader;
+using UnityAsset.NET.TypeTreeHelper;
 using UnityAsset.NET.Types.PreDefined;
 
 namespace UnityAsset.NET;
@@ -16,9 +17,35 @@ public class Asset : IEquatable<Asset>, IAsset
 
     public bool IsNamedAsset;
 
-    internal void AttachContext(AssetContext context) => Volatile.Write(ref _context, context);
+    internal void AttachContext(AssetContext context)
+    {
+        lock (_lock)
+        {
+            // Adopting another file can supply a tree missing from the previous catalog.
+            var source = context.Types?.GetValueOrDefault(Info.Type);
+            if (_context is not null && ResolvedType != source)
+                ResetMaterialization();
+            IsNamedAsset = source?.TypeTree.IsNamed ?? false;
+            Volatile.Write(ref _context, context);
+        }
+    }
 
-    internal void DetachContext() => Volatile.Write(ref _context, null);
+    internal void DetachContext()
+    {
+        lock (_lock)
+        {
+            Volatile.Write(ref _context, null);
+            ResetMaterialization();
+            IsNamedAsset = Info.Type.IsNamed;
+        }
+    }
+
+    private void ResetMaterialization()
+    {
+        _value = null;
+        _name = null;
+        _unavailable = null;
+    }
 
     /// <summary>
     /// Opens a fresh cursor over this asset's bytes with the file's byte order and context.
@@ -52,10 +79,6 @@ public class Asset : IEquatable<Asset>, IAsset
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            // The session decides: no handler, or a handler that returns null, means "this failure is fatal for the load"
-            // and the original exception is rethrown untouched. A handler that returns an exception means "record it and
-            // mark this asset unavailable". Out of memory never reaches here: an allocation failure says nothing about
-            // this asset, and continuing after it is not something to promise.
             if (context.OnFailed is not { } onFailed)
                 throw;
 
@@ -119,7 +142,10 @@ public class Asset : IEquatable<Asset>, IAsset
         }
     }
 
-    public string TypeName => Info.Type.ToTypeName();
+    /// <summary>The class bound by the attached session, including the origin of its layout.</summary>
+    public UnityTypeSource? ResolvedType => Volatile.Read(ref _context)?.Types?.GetValueOrDefault(Info.Type);
+
+    public string TypeName => ResolvedType?.ClassName ?? Info.Type.ToTypeName();
     
     public SerializedType Type => Info.Type;
 
