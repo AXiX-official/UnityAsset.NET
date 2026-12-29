@@ -18,13 +18,27 @@ public class SemanticModelBuilder
         return BindClass(source.ClassName, source.TypeTree, isRootClass: true);
     }
 
+    private static (string Name, InterfaceSchema? Schema, bool IsGeneric) ResolveInterface(
+        string name, TypeTreeRepr current, bool isRootClass)
+    {
+        var fallback = isRootClass ? "IUnityAsset" : "IUnityObject";
+        // ICollider describes Avatar's nested value. Its member types must never leak into the root asset.
+        if (Helper.NoInterfaceTypes.Contains(name) ||
+            (isRootClass && Helper.ClassInterfacesTakenByNestedTypes.Contains(name)))
+            return (fallback, null, false);
+
+        var isGeneric = name is "Keyframe" or "AnimationCurve";
+        var key = isGeneric ? $"I{name}`1" : $"I{name}";
+        if (!InterfaceSchemaTable.Entries.TryGetValue(key, out var schema))
+            return (fallback, null, false);
+
+        var interfaceName = isGeneric ? $"I{name}<{UnityTypeResolver.GetGenericTypeName(current)}>" : key;
+        return (interfaceName, schema, isGeneric);
+    }
+
     private ClassTypeInfo BindClass(string name, TypeTreeRepr current, bool isRootClass)
     {
-        var isGenericType = name is "Keyframe" or "AnimationCurve";
-        var inferredInterfaceName = isGenericType ? $"I{name}`1" : $"I{name}";
-
-        // What the interface says comes from the generated table, not from reflecting over the compiled interface.
-        var interfaceSchema = InterfaceSchemaTable.Entries.GetValueOrDefault(inferredInterfaceName);
+        var (interfaceName, interfaceSchema, isGenericType) = ResolveInterface(name, current, isRootClass);
         var interfaceMembers = interfaceSchema?.Members.ToDictionary(member => member.Name, StringComparer.Ordinal);
         interfaceMembers?.Remove("ClassName");
         
@@ -45,17 +59,6 @@ public class SemanticModelBuilder
                     : fieldTypeInfo.ToTypeSyntax(),
                 TypeInfo = fieldTypeInfo
             });
-        }
-
-        var interfaceName = isRootClass ? "IUnityAsset" : "IUnityObject";
-        if (interfaceSchema != null)
-        {
-            if (isGenericType)
-                interfaceName = $"I{name}<{UnityTypeResolver.GetGenericTypeName(current)}>";
-            else if (Helper.NoInterfaceTypes.Contains(name) || Helper.ClassInterfacesTakenByNestedTypes.Contains(name))
-                interfaceName = "IUnityObject";
-            else
-                interfaceName = inferredInterfaceName;
         }
 
         var generatedClassName = Helper.SanitizeName($"{name}_{current.Hash}");

@@ -46,6 +46,34 @@ public sealed class RuntimeTypeBindingTests
         Assert.Equal(bytes, output.ToArray());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ColliderContractBelongsOnlyToTheNestedLayout(bool rootFirst)
+    {
+        // Deliberately give both layouts m_Type. Only the nested one should get ICollider's uint.
+        var root = Source(Node("Component", "Base", Node("int", "m_Type"))) with { ClassID = 56, ClassName = "Collider" };
+        var collider = Node("Collider", "data", Node("int", "m_Type"));
+        var array = Node("vector", "m_ColliderArray", Node("Array", "Array", Node("int", "size"), collider));
+        var human = Node("Human", "m_Human", array);
+        var avatar = Source(Node("Avatar", "Base", human)) with { ClassID = 90, ClassName = "Avatar" };
+
+        var builder = new SemanticModelBuilder();
+        builder.Build(rootFirst ? root : avatar);
+        builder.Build(rootFirst ? avatar : root);
+
+        var asset = builder.DiscoveredTypes[("Collider", root.TypeTree.Hash)];
+        Assert.Equal("IUnityAsset", asset.InterfaceName);
+        Assert.Equal("int", Assert.Single(asset.Fields).DeclaredTypeSyntax.ToString());
+
+        var field = Assert.Single(builder.DiscoveredTypes[("Human", human.Hash)].Fields);
+        Assert.Equal("ICollider[]?", field.DeclaredTypeSyntax.ToString());
+        var vector = Assert.IsType<VectorTypeInfo>(field.TypeInfo);
+        Assert.Equal("ICollider[]", vector.ToTypeSyntax().ToString());
+        var element = Assert.IsType<ClassTypeInfo>(vector.ElementType);
+        Assert.Equal("uint", Assert.Single(element.Fields).DeclaredTypeSyntax.ToString());
+    }
+
     [Fact]
     public void NestedTypesUseTheirOwnContractsAndGenericArguments()
     {
