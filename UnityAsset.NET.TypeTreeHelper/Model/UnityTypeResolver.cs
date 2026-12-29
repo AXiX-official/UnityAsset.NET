@@ -4,18 +4,6 @@ namespace UnityAsset.NET.TypeTreeHelper.Model;
 
 public static class UnityTypeResolver
 {
-    private static readonly Dictionary<(string, string), string> NumericUnifyMap = new()
-    {
-        { ("sbyte", "byte"), "byte" },
-        { ("byte", "sbyte"), "byte" },
-        { ("short", "ushort"), "ushort" },
-        { ("ushort", "short"), "ushort" },
-        { ("int", "uint"), "uint" },
-        { ("uint", "int"), "uint" },
-        { ("long", "ulong"), "ulong" },
-        { ("ulong", "long"), "ulong" },
-    };
-
     /// <summary>Get C# type name for a TypeTree node.</summary>
     public static string GetTypeName(TypeTreeRepr node)
     {
@@ -36,19 +24,6 @@ public static class UnityTypeResolver
 
         var genericTypeName = GetGenericTypeName(node);
         return genericTypeName.Length == 0 ? $"I{node.ResolvedTypeName}" : $"I{node.ResolvedTypeName}<{genericTypeName}>";
-    }
-
-    public static string GetUnionType(IReadOnlyList<string> types)
-    {
-        var uniqueTypes = types.Distinct().ToList();
-
-        if (uniqueTypes.Count == 1)
-            return types[0];
-
-        if (uniqueTypes.Count == 2 && NumericUnifyMap.TryGetValue((uniqueTypes[0], uniqueTypes[1]), out var unified))
-            return unified;
-
-        return $"RefSum<{string.Join(", ", uniqueTypes)}>";
     }
 
     /// <summary>The type argument of a generic Unity type, empty when the type does not spread a generic one.</summary>

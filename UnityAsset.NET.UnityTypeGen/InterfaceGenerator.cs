@@ -7,8 +7,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using UnityAsset.NET.TypeTreeHelper;
 using UnityAsset.NET.TypeTreeHelper.Compiler;
 using UnityAsset.NET.TypeTreeHelper.Diagnostics;
-using UnityAsset.NET.TypeTreeHelper.Model;
 using UnityAsset.NET.TypeTreeHelper.Schema;
+using UnityAsset.NET.UnityTypeGen.Model;
 
 namespace UnityAsset.NET.UnityTypeGen;
 

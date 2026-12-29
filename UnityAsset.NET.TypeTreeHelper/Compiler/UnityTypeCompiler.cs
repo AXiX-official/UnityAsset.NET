@@ -1,13 +1,12 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using UnityAsset.NET.TypeTreeHelper.Model;
 
 namespace UnityAsset.NET.TypeTreeHelper.Compiler;
 
 public class UnityTypeCompiler
 {
-    public CompilationUnitSyntax Generate(IEnumerable<UnityTypeSchema> schemas)
+    public CompilationUnitSyntax Generate(IEnumerable<UnityTypeSource> sources)
     {
         var usingDirectives = SyntaxFactory.List([
             SyntaxFactory.UsingDirective(SyntaxFactory.ParseName("System")),
@@ -24,16 +23,11 @@ public class UnityTypeCompiler
 
         var builder = new RoslynTypeBuilder { NamespaceDeclaration = namespaceDeclaration };
         var semanticModel = new SemanticModelBuilder();
-    
-        foreach (var schema in schemas)
-        {
-            if (schema.Name == "MonoBehaviour")
-                continue;
-            semanticModel.Build(schema, true);
-        }
+
+        foreach (var source in sources)
+            semanticModel.Build(source);
 
         builder.Build(semanticModel.DiscoveredTypes.Values);
-        
 
         // Create the compilation unit (the whole file)
         var compilationUnit = SyntaxFactory.CompilationUnit()

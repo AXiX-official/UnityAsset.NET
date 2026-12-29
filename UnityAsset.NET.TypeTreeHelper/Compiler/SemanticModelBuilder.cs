@@ -10,51 +10,31 @@ public class SemanticModelBuilder
     private readonly Dictionary<TypeTreeRepr, IUnityTypeInfo> _cache = new(ReferenceEqualityComparer.Instance);
     public Dictionary<(string Name, int Hash), ClassTypeInfo> DiscoveredTypes { get; } = new();
     
-    public ClassTypeInfo? Build(UnityTypeSchema schema, bool isRootClass = false)
+    public ClassTypeInfo? Build(UnityTypeSource source)
     {
-        if (schema.Versions.Count != 1)
-            throw new InvalidOperationException(
-                $"The runtime generator builds one version per class, but {schema.Name} carries {schema.Versions.Count}.");
-
-        var version = schema.Versions[0];
-        var current = version.Tree;
-
-        if (Helper.PreDefinedTypes.Contains(schema.Name))
+        if (source.ClassName == "MonoBehaviour" || Helper.PreDefinedTypes.Contains(source.ClassName))
             return null;
 
-        var name = schema.Name;
-        
-        string? inferredInterfaceName = schema.Name switch
-        {
-            "Keyframe" => "IKeyframe`1",
-            "AnimationCurve" => "IAnimationCurve`1",
-            _ => null
-        };
-        bool isGenericType = inferredInterfaceName != null;
-        if (inferredInterfaceName is null)
-        {
-            inferredInterfaceName = $"I{name}";
-            if (!isRootClass && !InterfaceSchemaTable.Entries.ContainsKey(inferredInterfaceName) && name != current.ResolvedTypeName)
-                inferredInterfaceName = $"I{current.ResolvedTypeName}";
-        }
+        return BindClass(source.ClassName, source.TypeTree, isRootClass: true);
+    }
+
+    private ClassTypeInfo BindClass(string name, TypeTreeRepr current, bool isRootClass)
+    {
+        var isGenericType = name is "Keyframe" or "AnimationCurve";
+        var inferredInterfaceName = isGenericType ? $"I{name}`1" : $"I{name}";
 
         // What the interface says comes from the generated table, not from reflecting over the compiled interface.
         var interfaceSchema = InterfaceSchemaTable.Entries.GetValueOrDefault(inferredInterfaceName);
         var interfaceMembers = interfaceSchema?.Members.ToDictionary(member => member.Name, StringComparer.Ordinal);
         interfaceMembers?.Remove("ClassName");
         
-        var fields = new List<UnityFieldInfo>(version.Members.Count);
-
-        foreach (var member in version.Members)
+        var fields = new List<UnityFieldInfo>(current.SubNodes.Length);
+        foreach (var node in current.SubNodes)
         {
-            var node = member.Node;
-
             var fieldName = Helper.SanitizeName(node.Name);
-            
             var fieldTypeInfo = ResolveNode(node);
-
             var declaredMember = interfaceMembers?.GetValueOrDefault(fieldName);
-            
+
             fields.Add(new UnityFieldInfo
             {
                 Name = fieldName,
@@ -66,30 +46,18 @@ public class SemanticModelBuilder
                 TypeInfo = fieldTypeInfo
             });
         }
-        
-        
-        var interfaceName = isRootClass ? "IUnityAsset" : "IUnityObject";
 
+        var interfaceName = isRootClass ? "IUnityAsset" : "IUnityObject";
         if (interfaceSchema != null)
         {
-            if (name == "Keyframe")
-            {
-                interfaceName = $"IKeyframe<{UnityTypeResolver.GetGenericTypeName(current)}>";
-            }
-            else if (name == "AnimationCurve")
-            {
-                interfaceName = $"IAnimationCurve<{UnityTypeResolver.GetGenericTypeName(current)}>";
-            }
+            if (isGenericType)
+                interfaceName = $"I{name}<{UnityTypeResolver.GetGenericTypeName(current)}>";
             else if (Helper.NoInterfaceTypes.Contains(name) || Helper.ClassInterfacesTakenByNestedTypes.Contains(name))
-            {
                 interfaceName = "IUnityObject";
-            }
             else
-            {
                 interfaceName = inferredInterfaceName;
-            }
         }
-        
+
         var generatedClassName = Helper.SanitizeName($"{name}_{current.Hash}");
 
         var classTypeInfo = new ClassTypeInfo
@@ -203,7 +171,7 @@ public class SemanticModelBuilder
         }
         else // Complex Type
         {
-            typeInfo = Build(UnitySchemaBuilder.Build(node.ResolvedTypeName, node))!;
+            typeInfo = BindClass(node.ResolvedTypeName, node, isRootClass: false);
         }
 
         _cache[node] = typeInfo;

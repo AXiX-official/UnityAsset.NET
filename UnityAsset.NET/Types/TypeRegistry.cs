@@ -14,7 +14,6 @@ using UnityAsset.NET.Files.SerializedFiles;
 using UnityAsset.NET.IO;
 using UnityAsset.NET.TypeTreeHelper;
 using UnityAsset.NET.TypeTreeHelper.Compiler;
-using UnityAsset.NET.TypeTreeHelper.Model;
 using UnityAsset.NET.Types.PreDefined;
 
 namespace UnityAsset.NET.Types;
@@ -142,8 +141,7 @@ public sealed class TypeRegistry : IDisposable
         var catalogHash = ComputeCatalogHash(typesToGenerate);
 
         var compiler = new UnityTypeCompiler();
-        var syntax = compiler.Generate(typesToGenerate.Values
-            .Select(source => UnitySchemaBuilder.Build(source.ClassName, source.UnityVersion, source.TypeTree)));
+        var syntax = compiler.Generate(typesToGenerate.Values);
         var formattedSource = syntax.NormalizeWhitespace(elasticTrivia: true).ToFullString();
 
         var syntaxTree = CSharpSyntaxTree.ParseText(formattedSource);
