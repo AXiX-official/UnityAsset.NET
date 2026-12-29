@@ -2,7 +2,7 @@ namespace UnityAsset.NET.TypeTreeHelper.Schema;
 
 /// <summary>
 /// The interfaces that live in the generated namespace but are written by hand, so generation cannot describe them.
-/// They hold no optional members: only generation knows which versions a member is missing from.
+/// Optional members such as Keyframe weights have defaults for layouts that omit them.
 /// </summary>
 public static class HandWrittenInterfaceSchema
 {

@@ -124,11 +124,31 @@ internal sealed class InterfaceModel
 
         var result = type;
         foreach (var (parameter, argument) in parameters.Zip(arguments, (parameter, argument) => (parameter, argument)))
+        {
+            var replacement = SyntaxFactory.ParseTypeName(argument);
+            // In IKeyframe<T> where T : notnull, T? is an annotation. For a struct argument
+            // the property implements T itself, unlike the fixed int? weightedMode property.
+            if (result is NullableTypeSyntax { ElementType: IdentifierNameSyntax id } &&
+                id.Identifier.Text == parameter && HasNotNullConstraint(id) &&
+                (replacement is PredefinedTypeSyntax { Keyword.ValueText: not ("string" or "object") } ||
+                 UnityTypeNames.ConcreteStructs.Contains(argument)))
+                return argument;
+
             result = result.ReplaceNodes(
                 result.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
                     .Where(identifier => identifier.Identifier.Text == parameter),
-                (_, _) => SyntaxFactory.ParseTypeName(argument));
+                (_, _) => replacement);
+        }
         return result.ToString();
+    }
+
+    private static bool HasNotNullConstraint(IdentifierNameSyntax parameter)
+    {
+        var declaration = parameter.FirstAncestorOrSelf<InterfaceDeclarationSyntax>();
+        var clause = declaration?.ConstraintClauses.FirstOrDefault(c =>
+            c.Name.Identifier.ValueText == parameter.Identifier.ValueText);
+        return clause?.Constraints.OfType<TypeConstraintSyntax>().Any(c =>
+            c.Type is IdentifierNameSyntax { Identifier.ValueText: "notnull" }) == true;
     }
 
     /// <summary>

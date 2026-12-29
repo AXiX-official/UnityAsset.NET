@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using UnityAsset.NET.TypeTreeHelper.Compiler.IR;
 using UnityAsset.NET.TypeTreeHelper.Model;
 using UnityAsset.NET.TypeTreeHelper.Schema;
@@ -48,15 +49,15 @@ public class SemanticModelBuilder
             var fieldName = Helper.SanitizeName(node.Name);
             var fieldTypeInfo = ResolveNode(node);
             var declaredMember = interfaceMembers?.GetValueOrDefault(fieldName);
+            var declaredType = ResolveDeclaredType(declaredMember, isGenericType, fieldTypeInfo);
 
             fields.Add(new UnityFieldInfo
             {
                 Name = fieldName,
                 RequireAlign = node.RequiresAlign,
-                NeedsNullGuard = NeedsNullGuard(declaredMember, isGenericType, fieldTypeInfo),
-                DeclaredTypeSyntax = declaredMember != null && !isGenericType
-                    ? SyntaxFactory.ParseTypeName(declaredMember.DeclaredType)
-                    : fieldTypeInfo.ToTypeSyntax(),
+                NeedsNullGuard = declaredMember?.IsOptional == true &&
+                    (declaredType is NullableTypeSyntax || CanBeNull(fieldTypeInfo)),
+                DeclaredTypeSyntax = declaredType,
                 TypeInfo = fieldTypeInfo
             });
         }
@@ -79,20 +80,22 @@ public class SemanticModelBuilder
         return classTypeInfo;
     }
     
-    private static bool NeedsNullGuard(
-        InterfaceMemberSchema? member,
-        bool isGenericMember,
-        IUnityTypeInfo typeInfo)
+    private static TypeSyntax ResolveDeclaredType(
+        InterfaceMemberSchema? member, bool isGenericType, IUnityTypeInfo typeInfo)
     {
-        if (member?.IsOptional != true)
-            return false;
-        
-        if (!isGenericMember && member.DeclaredType.EndsWith('?'))
-            return true;
+        if (member is null)
+            return typeInfo.ToTypeSyntax();
 
-        return CanBeNull(typeInfo);
+        var declared = SyntaxFactory.ParseTypeName(member.DeclaredType);
+        // T, T? and IKeyframe<T>[] already have closed layout types. For a value-type T
+        // constrained by notnull, T? remains T. Fixed members such as int? weightedMode keep their contract.
+        if (isGenericType && declared.DescendantNodesAndSelf()
+                .OfType<IdentifierNameSyntax>().Any(id => id.Identifier.ValueText == "T"))
+            return typeInfo.ToTypeSyntax();
+
+        return declared;
     }
-    
+
     private static bool CanBeNull(IUnityTypeInfo typeInfo)
         => typeInfo switch
         {
