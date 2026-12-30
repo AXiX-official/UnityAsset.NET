@@ -156,17 +156,13 @@ public class SemanticModelBuilder
             return (wireType, FieldTypeSource.MissingMember);
 
         var declared = SyntaxFactory.ParseTypeName(member.DeclaredType);
+        // Generic contracts (IKeyframe<T>, IAnimationCurve<T>) are only templates: T has to be
+        // closed with the layout's actual type argument. The wire type already carries that
+        // closed form, so use it instead of leaving an unbound T in the generated class.
+        if (isGenericType && declared.DescendantNodesAndSelf()
+                .OfType<IdentifierNameSyntax>().Any(id => id.Identifier.ValueText == "T"))
+            return (wireType, FieldTypeSource.GenericLayout);
 
         return (declared, FieldTypeSource.InterfaceMember);
     }
-
-    private static bool CanBeNull(IUnityTypeInfo typeInfo)
-        => typeInfo switch
-        {
-            PrimitiveTypeInfo primitive => primitive.TypeTreeRepr.Type == NodeType.String,
-            ClassTypeInfo => true,
-            GenericPPtrTypeInfo => true,
-            ArrayTypeInfo or MapTypeInfo => true, // declared as arrays
-            _ => false,
-        };
 }
