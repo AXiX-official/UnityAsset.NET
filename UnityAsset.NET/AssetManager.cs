@@ -21,7 +21,7 @@ public class AssetManager : IUnitySession, IDisposable
 {
     private IFileSystem _fileSystem;
 
-    public Dictionary<string, IFile> LoadedFiles = new ();
+    public Dictionary<string, IFile> LoadedFiles = new(StringComparer.OrdinalIgnoreCase);
 
     public ConcurrentDictionary<IVirtualFileInfo, IFile> VirtualFileToFileMap = new();
 
@@ -224,7 +224,7 @@ public class AssetManager : IUnitySession, IDisposable
             if (_options.BlockCacheSize is null)
                 _blockCache.Reset(_blockCache.TotalBlockSize * 3 / 4); // it works good for BuildSceneHierarchy
 
-            LoadedFiles = new Dictionary<string, IFile>();
+            LoadedFiles = new Dictionary<string, IFile>(StringComparer.OrdinalIgnoreCase);
 
             // Sorted before insertion, so which copy of a duplicated node name survives does not depend on the order a
             // ConcurrentBag happens to enumerate — the winner used to change between runs.
@@ -587,7 +587,7 @@ public class AssetManager : IUnitySession, IDisposable
         _diagnostics.Clear();
         SharedSubTrees.Clear();
         VirtualFileToFileMap = new();
-        LoadedFiles = new ();
+        LoadedFiles = new(StringComparer.OrdinalIgnoreCase);
         Version = null;
         BuildTarget = null;
 

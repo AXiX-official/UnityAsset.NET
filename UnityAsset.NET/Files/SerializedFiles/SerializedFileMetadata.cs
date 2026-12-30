@@ -83,7 +83,7 @@ public sealed class SerializedFileMetadata
                     continue;
 
                 serializedType.Nodes = ResolveSubTrees(serializedType.Nodes,
-                    serializedType.SubTreeHashList, sharedSubTrees);
+                    serializedType.SubTreeHashList, sharedSubTrees) ?? [];
             }
         }
         if (!reader.TryReadNullTerminatedString(out var userInformation))
@@ -92,40 +92,87 @@ public sealed class SerializedFileMetadata
     }
     
     // Based on https://github.com/aelurum/AssetStudioMod
-    internal static TypeTreeNode[] ResolveSubTrees(TypeTreeNode[] nodes, Hash128[] subTreeHashes,
+    internal static TypeTreeNode[]? ResolveSubTrees(TypeTreeNode[] nodes, Hash128[] subTreeHashes,
         SharedSubTreeTable sharedSubTrees)
+        => ResolveSubTrees(nodes, subTreeHashes, sharedSubTrees, new HashSet<Hash128>());
+
+    private static TypeTreeNode[]? ResolveSubTrees(TypeTreeNode[] nodes, Hash128[] subTreeHashes,
+        SharedSubTreeTable sharedSubTrees, HashSet<Hash128> resolving)
     {
         var nodeList = nodes.ToList();
-        for (var i = 0; i < nodes.Length; i++)
+        for (var i = 0; i < nodeList.Count; i++)
         {
-            var node = nodes[i];
+            var node = nodeList[i];
             var isSharedSubTreeNode = ((int)node.TypeFlags & 0x20) != 0;
             if (!isSharedSubTreeNode)
                 continue;
 
             var hashIndex = (int)node.RefTypeHash;
-            if (sharedSubTrees.TryGet(subTreeHashes[hashIndex], out var subTreeInfo) && subTreeInfo is not null)
+            if ((uint)hashIndex >= (uint)subTreeHashes.Length)
+            {
+                return Fail($"Shared subtree index {hashIndex} is outside the subtree hash list of " +
+                            $"the \"{node.TypeName}\" type");
+            }
+
+            var subtreeHash = subTreeHashes[hashIndex];
+            if (!sharedSubTrees.TryGet(subtreeHash, out var subTreeInfo) || subTreeInfo is null)
+            {
+                return Fail($"Can't find a shared subtree for the \"{node.TypeName}\" type");
+            }
+
+            if (subTreeInfo.Nodes.Length == 0)
+            {
+                return Fail($"Shared subtree for the \"{node.TypeName}\" type has no base node");
+            }
+
+            if (!resolving.Add(subtreeHash))
+            {
+                return Fail($"Cyclic shared subtree for the \"{node.TypeName}\" type");
+            }
+
+            try
             {
                 if (subTreeInfo.SubTreeDependencies.Length > 0)
                 {
-                    subTreeInfo.Nodes = ResolveSubTrees(subTreeInfo.Nodes, subTreeInfo.SubTreeDependencies, sharedSubTrees);
+                    var resolved = ResolveSubTrees(subTreeInfo.Nodes, subTreeInfo.SubTreeDependencies,
+                        sharedSubTrees, resolving);
+                    if (resolved is null)
+                        return null;
+
+                    subTreeInfo.Nodes = resolved;
                 }
-                node.TypeFlags = subTreeInfo.Nodes[0].TypeFlags;
-                for (var k = 1; k < subTreeInfo.Nodes.Length; k++) //skip Base node
-                {
-                    var subTreeNode = new TypeTreeNode(subTreeInfo.Nodes[k]); //deep copy
-                    subTreeNode.Level += node.Level;
-                    subTreeNode.Index = node.Index + (uint)k;
-                    nodeList.Insert(i + k, subTreeNode);
-                }
-                i += subTreeInfo.Nodes.Length - 1;
             }
-            else
+            finally
             {
-                throw new IOException($"Can't find a shared subtree for the \"{node.TypeName}\" type");
+                resolving.Remove(subtreeHash);
             }
+
+            node.TypeFlags = subTreeInfo.Nodes[0].TypeFlags;
+            for (var k = 1; k < subTreeInfo.Nodes.Length; k++) //skip Base node
+            {
+                var subTreeNode = new TypeTreeNode(subTreeInfo.Nodes[k]); //deep copy
+                subTreeNode.Level += node.Level;
+                subTreeNode.Index = node.Index + (uint)k;
+                nodeList.Insert(i + k, subTreeNode);
+            }
+            i += subTreeInfo.Nodes.Length - 1;
         }
+
+        foreach (var node in nodeList)
+        {
+            if (((int)node.TypeFlags & 0x20) != 0)
+                return Fail($"Shared subtree node \"{node.TypeName}\" remained unresolved");
+        }
+
         return nodeList.ToArray();
+    }
+
+    private static TypeTreeNode[]? Fail(string message)
+    {
+        if (Setting.ThrowOnTypeTreeResolutionFailure)
+            throw new InvalidDataException(message);
+
+        return null;
     }
 
     public void Serialize(IWriter writer, SerializedFileFormatVersion version)

@@ -32,6 +32,13 @@ namespace UnityAsset.NET
         /// </summary>
         public static string BlockSpillDirectory = "";
 
+        /// <summary>
+        /// When <see langword="true"/>, a type tree that cannot be completed throws. The default drops the affected
+        /// type tree and keeps loading. This covers missing shared sub-trees, unreadable extracted type trees and
+        /// shared sub-tree nodes that remain unresolved.
+        /// </summary>
+        public static bool ThrowOnTypeTreeResolutionFailure = false;
+
         /// <summary>A fresh spill file inside <see cref="BlockSpillDirectory"/>, or in the system temp directory.</summary>
         public static string CreateBlockSpillFile()
         {

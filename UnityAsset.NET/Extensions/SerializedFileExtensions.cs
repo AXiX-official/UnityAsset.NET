@@ -96,13 +96,24 @@ public static class SerializedFileExtensions
         var hashes = extractedTypeTrees.Keys.ToArray();
         foreach (var hash in hashes)
         {
-            if (!session.TryGetLoadedFile(hash.ToString(), out var resourceFile)) continue;
-            
-            if (resourceFile is IReaderProvider readerProvider)
+            if (!session.TryGetLoadedFile(hash.ToString(), out var resourceFile))
             {
-                var reader = readerProvider.CreateReader(Endianness.LittleEndian);
-                var serializedTypeList = extractedTypeTrees[hash];
-                foreach (var serializedType in serializedTypeList)
+                ThrowIfStrict($"Extracted type tree resource \"{hash}\" was not found");
+                continue;
+            }
+
+            if (resourceFile is not IReaderProvider readerProvider)
+            {
+                ThrowIfStrict($"Extracted type tree resource \"{hash}\" is not readable");
+                continue;
+            }
+
+            var reader = readerProvider.CreateReader(Endianness.LittleEndian);
+            var serializedTypeList = extractedTypeTrees[hash];
+            foreach (var serializedType in serializedTypeList)
+            {
+                reader.Position = 0;
+                try
                 {
                     SerializedType.ReadTypeTreeBlob(reader, sf.Header.Version, out var nodes, out var stringBufferBytes);
                     serializedType.Nodes = nodes;
@@ -112,8 +123,14 @@ public static class SerializedFileExtensions
                         serializedType.SubTreeHashList = reader.ReadArray(r => new Hash128(r));
                     }
                 }
-                extractedTypeTrees[hash] = [];
+                catch (Exception exception) when (ShouldDegrade(exception))
+                {
+                    serializedType.Nodes = [];
+                    serializedType.StringBufferBytes = null;
+                    serializedType.SubTreeHashList = [];
+                }
             }
+            extractedTypeTrees[hash] = [];
         }
         var notFound = extractedTypeTrees.Where(x => x.Value.Count != 0).ToArray();
         if (sf.Header.Version >= SerializedFileFormatVersion.SharedSubTreeSupport &&
@@ -133,10 +150,17 @@ public static class SerializedFileExtensions
             if (!session.TryGetLoadedFile(subTreeHash.ToString(), out var file))
                 continue;
 
-            if (file is IReaderProvider readerProvider)
+            if (file is not IReaderProvider readerProvider)
+                continue;
+
+            try
             {
                 var reader = readerProvider.CreateReader(Endianness.LittleEndian);
                 sharedSubTrees.Set(subTreeHash, SubTreeInfo.Parse(reader, sf.Header.Version));
+            }
+            catch (Exception exception) when (ShouldDegrade(exception))
+            {
+                // Leave the entry as it was. A type that actually references it fails during resolution.
             }
         }
         foreach (var serializedType in sf.Metadata.Types)
@@ -145,7 +169,16 @@ public static class SerializedFileExtensions
                 continue;
 
             serializedType.Nodes = SerializedFileMetadata.ResolveSubTrees(serializedType.Nodes,
-                serializedType.SubTreeHashList, sharedSubTrees);
+                serializedType.SubTreeHashList, sharedSubTrees) ?? [];
         }
     }
+
+    private static void ThrowIfStrict(string message)
+    {
+        if (Setting.ThrowOnTypeTreeResolutionFailure)
+            throw new IOException(message);
+    }
+
+    private static bool ShouldDegrade(Exception exception) =>
+        exception is not OutOfMemoryException && !Setting.ThrowOnTypeTreeResolutionFailure;
 }

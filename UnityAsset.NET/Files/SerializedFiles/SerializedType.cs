@@ -74,6 +74,7 @@ public sealed class SerializedType
         SerializedTypeReference? typeReference = null;
         Hash128? typeTreeHash = null;
         bool isTypeTreeExtracted = false;
+        bool skipSubTreeHashList = false;
         Hash128[] subTreeHashList = [];
         if (typeTreeEnabled)
         {
@@ -83,17 +84,38 @@ public sealed class SerializedType
                 var typeTreeSize = reader.ReadInt32();
                 if (typeTreeSize != 0)
                 {
-                    ReadTypeTreeBlob(reader, version, out nodes, out stringBufferBytes);
-                }
+                    var blobStart = reader.Position;
+                    try
+                    {
+                        ReadTypeTreeBlob(reader, version, out nodes, out stringBufferBytes);
+                    }
+                    catch (Exception exception) when (exception is not OutOfMemoryException &&
+                                                      !Setting.ThrowOnTypeTreeResolutionFailure)
+                    {
+                        // The blob is corrupt. Skip the bytes the size field declares so the rest of the metadata
+                        // can still be read, and drop this type's tree. The subtree hash list belongs to the blob
+                        // (v26), so skipping the blob also skips it.
+                        var blobEnd = blobStart + typeTreeSize;
+                        if (blobEnd < blobStart || blobEnd > reader.Length)
+                            throw;
 
-                if (nodes.Length == 0) isTypeTreeExtracted = true;
+                        reader.Position = blobEnd;
+                        nodes = [];
+                        stringBufferBytes = null;
+                        skipSubTreeHashList = true;
+                    }
+                }
+                else
+                {
+                    isTypeTreeExtracted = true;
+                }
             }
             else
             {
                 ReadTypeTreeBlob(reader, version, out nodes, out stringBufferBytes);
             }
 
-            if (version >= SharedSubTreeSupport && isTypeTreeExtracted)
+            if (version >= SharedSubTreeSupport && !isTypeTreeExtracted && !skipSubTreeHashList)
             {
                 subTreeHashList = reader.ReadArray(r => new Hash128(r));
             }
@@ -139,7 +161,7 @@ public sealed class SerializedType
             node.TypeName = ReadString(sr, node.TypeStringOffset);
         }
 
-        if (nodes[0].Level != 0)
+        if (nodes.Length > 0 && nodes[0].Level != 0)
         {
             throw new Exception(
                 $"The first node of TypeTreeNodes should have a level of 0 but gets {nodes[0].Level}");
@@ -205,7 +227,7 @@ public sealed class SerializedType
             {
                 WriteTypeTreeBlob(writer, version);
             }
-            if (version >= SharedSubTreeSupport && isTypeTreeExtracted)
+            if (version >= SharedSubTreeSupport && !isTypeTreeExtracted)
             {
                 writer.WriteArrayWithCount(SubTreeHashList, (w, i) => i.Serialize(w));
             }
