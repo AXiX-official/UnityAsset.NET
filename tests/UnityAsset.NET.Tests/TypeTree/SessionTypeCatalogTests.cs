@@ -62,7 +62,7 @@ public sealed class SessionTypeCatalogTests
 
             var source = session.LoadedTypes[type.TypeHash];
             Assert.Same(source, asset.ResolvedType);
-            Assert.Equal(94, source.ClassID);
+            Assert.Equal(94, source.ClassId);
             Assert.Equal(UnityTypeSourceKind.Tpk, source.SourceKind);
             Assert.Equal("Component", source.TypeTree.TypeName);
             Assert.Equal("ShaderNameRegistry", asset.TypeName);

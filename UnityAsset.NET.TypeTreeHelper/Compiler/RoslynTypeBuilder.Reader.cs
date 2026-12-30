@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using UnityAsset.NET.TypeTreeHelper.Compiler.IR;
+using UnityAsset.NET.TypeTreeHelper.Model;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 namespace UnityAsset.NET.TypeTreeHelper.Compiler;
@@ -28,9 +29,7 @@ public partial class RoslynTypeBuilder
             .AddParameterListParameters(Parameter(Identifier("reader")).WithType(IdentifierName("IReader")))
             .WithBody(Block(statements));
     }
-
-    // Each recursive reader consumes exactly one value. Container helpers own their count prefix
-    // and the padding after each element/key/value; the constructor handles padding after the field.
+    
     private static ExpressionSyntax ReadValue(IUnityTypeInfo type, ExpressionSyntax reader)
     {
         SimpleLambdaExpressionSyntax ReadElement(IUnityTypeInfo element) =>
@@ -39,7 +38,7 @@ public partial class RoslynTypeBuilder
         switch (type)
         {
             case PrimitiveTypeInfo:
-                return Call(reader, IdentifierName(Helper.GetReaderMethodName(type.TypeTreeRepr.Type)));
+                return Call(reader, IdentifierName(PrimitiveTypeMapping.GetReaderMethodName(type.TypeTreeRepr.Type)));
             case PairTypeInfo pair:
                 return Call(reader, Generic("ReadPairWithAlign", pair.Item1Type, pair.Item2Type),
                     ReadElement(pair.Item1Type), ReadElement(pair.Item2Type), Bool(pair.Item1RequireAlign), Bool(pair.Item2RequireAlign));
@@ -52,15 +51,15 @@ public partial class RoslynTypeBuilder
                 return Call(reader, Generic("ReadPairArrayWithAlign", entry.Item1Type, entry.Item2Type),
                     ReadElement(entry.Item1Type), ReadElement(entry.Item2Type),
                     Bool(entry.Item1RequireAlign), Bool(entry.Item2RequireAlign), Bool(map.PairRequireAlign));
-            case VectorTypeInfo vector:
-                var element = vector.ElementType;
+            case ArrayTypeInfo array:
+                var element = array.ElementType;
                 if (IsString(element))
-                    return Call(reader, IdentifierName("ReadSizedStringArray"), Bool(vector.ElementRequireAlign));
-                if (CanCopyScalars(vector))
+                    return Call(reader, IdentifierName("ReadSizedStringArray"), Bool(array.ElementRequireAlign));
+                if (CanCopyScalars(array))
                     return Call(reader, Generic("ReadArrayBlock", element));
-                if (CanCopyStructs(vector))
+                if (CanCopyStructs(array))
                     return Call(reader, Generic("ReadStructArray", element), ReadElement(element));
-                return Call(reader, Generic("ReadArrayWithAlign", element), ReadElement(element), Bool(vector.ElementRequireAlign));
+                return Call(reader, Generic("ReadArrayWithAlign", element), ReadElement(element), Bool(array.ElementRequireAlign));
             default:
                 // A nested generated class is exposed as an interface but constructed by concrete name.
                 // Hand-written stand-ins and PPtr<T> expose their own reader constructors.

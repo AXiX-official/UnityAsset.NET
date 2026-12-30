@@ -13,56 +13,23 @@ public class SemanticModelBuilder
     
     public ClassTypeInfo? Build(UnityTypeSource source)
     {
-        if (source.ClassName == "MonoBehaviour" || Helper.PreDefinedTypes.Contains(source.ClassName))
+        if (!UnityTypeResolver.ShouldGenerateRootClass(source.ClassName))
             return null;
 
         return BindClass(source.ClassName, source.TypeTree, isRootClass: true);
     }
-
-    private static (string Name, InterfaceSchema? Schema, bool IsGeneric) ResolveInterface(
-        string name, TypeTreeRepr current, bool isRootClass)
-    {
-        var fallback = isRootClass ? "IUnityAsset" : "IUnityObject";
-        // ICollider describes Avatar's nested value. Its member types must never leak into the root asset.
-        if (Helper.NoInterfaceTypes.Contains(name) ||
-            (isRootClass && Helper.ClassInterfacesTakenByNestedTypes.Contains(name)))
-            return (fallback, null, false);
-
-        var isGeneric = name is "Keyframe" or "AnimationCurve";
-        var key = isGeneric ? $"I{name}`1" : $"I{name}";
-        if (!InterfaceSchemaTable.Entries.TryGetValue(key, out var schema))
-            return (fallback, null, false);
-
-        var interfaceName = isGeneric ? $"I{name}<{UnityTypeResolver.GetGenericTypeName(current)}>" : key;
-        return (interfaceName, schema, isGeneric);
-    }
-
+    
     private ClassTypeInfo BindClass(string name, TypeTreeRepr current, bool isRootClass)
     {
-        var (interfaceName, interfaceSchema, isGenericType) = ResolveInterface(name, current, isRootClass);
+        var (interfaceName, interfaceSchema, isGenericType) = InterfaceResolver.GetInterfaceName(name, current, isRootClass);
         var interfaceMembers = interfaceSchema?.Members.ToDictionary(member => member.Name, StringComparer.Ordinal);
         interfaceMembers?.Remove("ClassName");
         
         var fields = new List<UnityFieldInfo>(current.SubNodes.Length);
         foreach (var node in current.SubNodes)
-        {
-            var fieldName = Helper.SanitizeName(node.Name);
-            var fieldTypeInfo = ResolveNode(node);
-            var declaredMember = interfaceMembers?.GetValueOrDefault(fieldName);
-            var declaredType = ResolveDeclaredType(declaredMember, isGenericType, fieldTypeInfo);
+            fields.Add(BindField(node, interfaceMembers, isGenericType));
 
-            fields.Add(new UnityFieldInfo
-            {
-                Name = fieldName,
-                RequireAlign = node.RequiresAlign,
-                NeedsNullGuard = declaredMember?.IsOptional == true &&
-                    (declaredType is NullableTypeSyntax || CanBeNull(fieldTypeInfo)),
-                DeclaredTypeSyntax = declaredType,
-                TypeInfo = fieldTypeInfo
-            });
-        }
-
-        var generatedClassName = Helper.SanitizeName($"{name}_{current.Hash}");
+        var generatedClassName = CSharpIdentifier.GetGeneratedClassName(name, current.Hash);
 
         var classTypeInfo = new ClassTypeInfo
         {
@@ -70,7 +37,7 @@ public class SemanticModelBuilder
             GeneratedClassName = generatedClassName,
             InterfaceName = interfaceName,
             // INamedObject is the contract of a top-level asset type, so a nested type never declares it.
-            DeclaresNamedObject = isRootClass && current.IsNamed && interfaceSchema?.DerivesFromNamedObject != true,
+            DeclaresNamedObject = isRootClass && current.IsNamed,// && interfaceSchema?.DerivesFromNamedObject != true,
             Fields = fields,
             TypeTreeRepr = current
         };
@@ -80,31 +47,31 @@ public class SemanticModelBuilder
         return classTypeInfo;
     }
     
-    private static TypeSyntax ResolveDeclaredType(
-        InterfaceMemberSchema? member, bool isGenericType, IUnityTypeInfo typeInfo)
+    private UnityFieldInfo BindField(
+        TypeTreeRepr node, IReadOnlyDictionary<string, InterfaceMemberSchema>? interfaceMembers, bool isGenericType)
     {
-        if (member is null)
-            return typeInfo.ToTypeSyntax();
+        var fieldName = CSharpIdentifier.SanitizeName(node.Name);
+        var fieldTypeInfo = ResolveNode(node);
+        var declaredMember = interfaceMembers?.GetValueOrDefault(fieldName);
+        var wireType = fieldTypeInfo.ToTypeSyntax();
+        var (declaredType, typeSource) = interfaceMembers is null
+            ? (wireType, FieldTypeSource.NoInterface)
+            : ResolveDeclaredType(declaredMember, isGenericType, wireType);
 
-        var declared = SyntaxFactory.ParseTypeName(member.DeclaredType);
-        // T, T? and IKeyframe<T>[] already have closed layout types. For a value-type T
-        // constrained by notnull, T? remains T. Fixed members such as int? weightedMode keep their contract.
-        if (isGenericType && declared.DescendantNodesAndSelf()
-                .OfType<IdentifierNameSyntax>().Any(id => id.Identifier.ValueText == "T"))
-            return typeInfo.ToTypeSyntax();
-
-        return declared;
-    }
-
-    private static bool CanBeNull(IUnityTypeInfo typeInfo)
-        => typeInfo switch
+        return new UnityFieldInfo
         {
-            PrimitiveTypeInfo primitive => primitive.TypeTreeRepr.Type == NodeType.String,
-            ClassTypeInfo => true,
-            GenericPPtrTypeInfo => true,
-            VectorTypeInfo or MapTypeInfo => true, // declared as arrays
-            _ => false,
+            Name = fieldName,
+            RequireAlign = node.RequiresAlign,
+            NeedsNullGuard = declaredMember?.IsOptional == true &&
+                             declaredType is NullableTypeSyntax,
+                //(declaredType is NullableTypeSyntax || CanBeNull(fieldTypeInfo)),
+            DeclaredTypeSyntax = declaredType,
+            TypeInfo = fieldTypeInfo,
+            Contract = declaredMember,
+            TypeSource = typeSource,
+            Conversion = FieldConversion.Classify(wireType, declaredType)
         };
+    }
 
     private IUnityTypeInfo ResolveNode(TypeTreeRepr node)
     {
@@ -113,7 +80,7 @@ public class SemanticModelBuilder
         IUnityTypeInfo typeInfo;
         if (node.IsPrimitive)
         {
-            var csharpType = Helper.GetCSharpPrimitiveType(node.Type);
+            var csharpType = PrimitiveTypeMapping.GetCSharpPrimitiveType(node.Type);
             typeInfo = new PrimitiveTypeInfo
             {
                 TypeTreeRepr = node,
@@ -123,19 +90,18 @@ public class SemanticModelBuilder
         }
         else if (node.IsGenericPPtr)
         {
-            var genericTypeName = node.TypeName[5..^1];
             typeInfo = new GenericPPtrTypeInfo
             {
                 TypeTreeRepr = node,
-                GenericTypeSyntax = SyntaxFactory.ParseTypeName(Helper.GetGenericPPtrInterfaceName(genericTypeName))
+                GenericTypeSyntax = SyntaxFactory.ParseTypeName(PPtrTargetResolver.Resolve(node))
             };
         }
-        else if (Helper.PreDefinedTypes.Contains(node.TypeName))
+        else if (PredefinedTypeCatalog.IsPredefined(node.TypeName))
         {
             typeInfo = new PredefinedTypeInfo
             {
                 TypeTreeRepr = node,
-                PredefinedTypeSyntax = SyntaxFactory.ParseTypeName(Helper.SanitizeName(node.TypeName))
+                PredefinedTypeSyntax = SyntaxFactory.ParseTypeName(CSharpIdentifier.SanitizeName(node.TypeName))
             };
         }
         else if (node.IsPair)
@@ -154,7 +120,6 @@ public class SemanticModelBuilder
         }
         else if (node.IsMap)
         {
-            // Keeping maps distinct lets the emitter bind key/value readers and apply pair padding.
             var pairNode = node.Element;
             if (!pairNode.IsPair)
                 throw new InvalidDataException($"Expected a pair element for map {node.Name}.");
@@ -168,7 +133,7 @@ public class SemanticModelBuilder
         else if (node.IsSequence)
         {
             var elementNode = node.Element;
-            typeInfo = new VectorTypeInfo
+            typeInfo = new ArrayTypeInfo
             {
                 TypeTreeRepr = node,
                 ElementType = ResolveNode(elementNode),
@@ -183,4 +148,25 @@ public class SemanticModelBuilder
         _cache[node] = typeInfo;
         return typeInfo;
     }
+    
+    private static (TypeSyntax Type, FieldTypeSource Source) ResolveDeclaredType(
+        InterfaceMemberSchema? member, bool isGenericType, TypeSyntax wireType)
+    {
+        if (member is null)
+            return (wireType, FieldTypeSource.MissingMember);
+
+        var declared = SyntaxFactory.ParseTypeName(member.DeclaredType);
+
+        return (declared, FieldTypeSource.InterfaceMember);
+    }
+
+    private static bool CanBeNull(IUnityTypeInfo typeInfo)
+        => typeInfo switch
+        {
+            PrimitiveTypeInfo primitive => primitive.TypeTreeRepr.Type == NodeType.String,
+            ClassTypeInfo => true,
+            GenericPPtrTypeInfo => true,
+            ArrayTypeInfo or MapTypeInfo => true, // declared as arrays
+            _ => false,
+        };
 }

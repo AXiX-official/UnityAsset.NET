@@ -1,4 +1,6 @@
-namespace UnityAsset.NET.TypeTreeHelper.Compiler;
+using UnityAsset.NET.TypeTreeHelper.Compiler;
+
+namespace UnityAsset.NET.TypeTreeHelper.Model;
 
 public sealed class LocalNames
 {
@@ -15,7 +17,7 @@ public sealed class LocalNames
         if (_declared.TryGetValue(hint, out var declared))
             return declared;
 
-        var name = Helper.SanitizeName(hint);
+        var name = CSharpIdentifier.SanitizeName(hint);
         var candidate = name;
         for (var suffix = 2; !_used.Add(candidate); suffix++)
             candidate = $"{name}_{suffix}";

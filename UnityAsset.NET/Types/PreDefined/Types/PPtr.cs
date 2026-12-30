@@ -3,6 +3,7 @@ using UnityAsset.NET.Files.SerializedFiles;
 using UnityAsset.NET.IO;
 using UnityAsset.NET.IO.Reader;
 using UnityAsset.NET.Types.PreDefined.Interfaces;
+using UnityAsset.NET.TypeTreeHelper.Model;
 
 namespace UnityAsset.NET.Types.PreDefined.Types;
 
@@ -12,14 +13,7 @@ namespace UnityAsset.NET.Types.PreDefined.Types;
 /// </summary>
 public class PPtr<T> : IPPtr where T : IUnityObject
 {
-    private static string GetGenericClassName()
-    {
-        var name = typeof(T).Name;
-        if (name.StartsWith("I"))
-            return name.Substring(1);
-        return name;
-    }
-    public string ClassName => $"PPtr<{GetGenericClassName()}>";
+    public string ClassName => $"PPtr<{PPtrTargetResolver.GetDisplayName(typeof(T).Name)}>";
     public Int32 m_FileID { get; set; }
     public Int64 m_PathID { get; set; }
     private readonly SerializedFile m_SerializedFile;

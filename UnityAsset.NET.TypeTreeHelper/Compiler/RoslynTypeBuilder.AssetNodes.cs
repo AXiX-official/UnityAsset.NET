@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using UnityAsset.NET.TypeTreeHelper.Compiler.IR;
+using UnityAsset.NET.TypeTreeHelper.Model;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 namespace UnityAsset.NET.TypeTreeHelper.Compiler;
@@ -48,10 +49,10 @@ public partial class RoslynTypeBuilder
                 // Keep the original Unity spelling on scalars, e.g. SInt32 rather than int.
                 yield return AddChild(parent, NewNode(Text(node.Name), node.TypeName, value));
                 break;
-            case VectorTypeInfo or MapTypeInfo:
+            case ArrayTypeInfo or MapTypeInfo:
                 // Both containers display one child per element. A map's elements are ordered pair nodes.
                 var map = type is MapTypeInfo;
-                var element = type is VectorTypeInfo v ? v.ElementType : ((MapTypeInfo)type).PairType;
+                var element = type is ArrayTypeInfo a ? a.ElementType : ((MapTypeInfo)type).PairType;
                 var container = names.Declare(map ? path.MapNode : path.VectorNode);
                 var elementPath = map ? path.Pair : path.Item;
                 var item = names.Declare(elementPath);

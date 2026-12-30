@@ -14,6 +14,7 @@ using UnityAsset.NET.Files.SerializedFiles;
 using UnityAsset.NET.IO;
 using UnityAsset.NET.TypeTreeHelper;
 using UnityAsset.NET.TypeTreeHelper.Compiler;
+using UnityAsset.NET.TypeTreeHelper.Model;
 using UnityAsset.NET.Types.PreDefined;
 
 namespace UnityAsset.NET.Types;
@@ -198,7 +199,7 @@ public sealed class TypeRegistry : IDisposable
                 // read inside the constructor), so it has to go through the lookup below to be registered. Skipping it
                 // here used to leave a perfectly readable type out of the caches, which surfaced as a NotSupportedException
                 // the first time one of its assets was touched.
-                var concreteTypeName = Helper.SanitizeName($"{source.ClassName}_{type.Hash}");
+                var concreteTypeName = CSharpIdentifier.GetGeneratedClassName(source.ClassName, type.Hash);
                 var generatedType = assembly.GetType($"{AssemblyNameSpace}.{concreteTypeName}");
                 if (generatedType != null)
                 {
@@ -208,7 +209,7 @@ public sealed class TypeRegistry : IDisposable
                     continue;
                 }
 
-                if (source.ClassName == "MonoBehaviour" || Helper.PreDefinedTypes.Contains(source.ClassName))
+                if (!UnityTypeResolver.ShouldGenerateRootClass(source.ClassName))
                     continue;
 
                 if (missingType == ErrorPolicy.Throw)

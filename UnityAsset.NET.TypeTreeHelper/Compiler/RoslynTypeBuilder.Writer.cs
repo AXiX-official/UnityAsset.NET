@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using UnityAsset.NET.TypeTreeHelper.Compiler.IR;
+using UnityAsset.NET.TypeTreeHelper.Model;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 namespace UnityAsset.NET.TypeTreeHelper.Compiler;
@@ -35,7 +36,7 @@ public partial class RoslynTypeBuilder
         switch (type)
         {
             case PrimitiveTypeInfo:
-                return Call(writer, IdentifierName(Helper.GetWriterMethodName(type.TypeTreeRepr.Type)), value);
+                return Call(writer, IdentifierName(PrimitiveTypeMapping.GetWriterMethodName(type.TypeTreeRepr.Type)), value);
             case PairTypeInfo pair:
                 return Call(writer, Generic("WritePairWithAlign", pair.Item1Type, pair.Item2Type), value,
                     WriteElement(pair.Item1Type), WriteElement(pair.Item2Type), Bool(pair.Item1RequireAlign), Bool(pair.Item2RequireAlign));
@@ -47,15 +48,15 @@ public partial class RoslynTypeBuilder
                 return Call(writer, Generic("WritePairArrayWithAlign", entry.Item1Type, entry.Item2Type), value,
                     WriteElement(entry.Item1Type), WriteElement(entry.Item2Type),
                     Bool(entry.Item1RequireAlign), Bool(entry.Item2RequireAlign), Bool(map.PairRequireAlign));
-            case VectorTypeInfo vector:
-                var element = vector.ElementType;
+            case ArrayTypeInfo array:
+                var element = array.ElementType;
                 if (IsString(element))
-                    return Call(writer, IdentifierName("WriteSizedStringArray"), value, Bool(vector.ElementRequireAlign));
-                if (CanCopyScalars(vector))
+                    return Call(writer, IdentifierName("WriteSizedStringArray"), value, Bool(array.ElementRequireAlign));
+                if (CanCopyScalars(array))
                     return Call(writer, Generic("WriteArrayBlock", element), value);
-                if (CanCopyStructs(vector))
+                if (CanCopyStructs(array))
                     return Call(writer, Generic("WriteStructArray", element), value);
-                return Call(writer, Generic("WriteArrayWithAlign", element), value, WriteElement(element), Bool(vector.ElementRequireAlign));
+                return Call(writer, Generic("WriteArrayWithAlign", element), value, WriteElement(element), Bool(array.ElementRequireAlign));
             default:
                 // Generated classes, hand-written stand-ins and generic pointers all implement Write.
                 return Call(value, IdentifierName("Write"), writer);

@@ -9,7 +9,7 @@ public enum UnityTypeSourceKind
 
 /// <summary>A resolved Unity class. Its release tree may start with a base class name.</summary>
 public sealed record UnityTypeSource(
-    int ClassID,
+    int ClassId,
     string ClassName,
     string UnityVersion,
     TypeTreeRepr TypeTree,

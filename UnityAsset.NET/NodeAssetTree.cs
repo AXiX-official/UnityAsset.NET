@@ -3,7 +3,7 @@ using UnityAsset.NET.Files.SerializedFiles;
 using UnityAsset.NET.Types.PreDefined;
 using UnityAsset.NET.Types.PreDefined.Types;
 using UnityAsset.NET.TypeTreeHelper;
-using UnityAsset.NET.TypeTreeHelper.Compiler;
+using UnityAsset.NET.TypeTreeHelper.Model;
 
 namespace UnityAsset.NET;
 
@@ -15,8 +15,7 @@ internal static class NodeAssetTree
         if (value is PPtrRef pointer && schema.IsGenericPPtr)
         {
             // PPtrRef stores only the two IDs. Recover the same target used by the generated PPtr<T>.
-            var target = Helper.GetGenericPPtrInterfaceName(schema.TypeName[5..^1]);
-            if (target.StartsWith('I')) target = target[1..];
+            var target = PPtrTargetResolver.GetDisplayName(PPtrTargetResolver.Resolve(schema));
             return PPtrRef.Describe(name, $"PPtr<{target}>", pointer.m_FileID, pointer.m_PathID);
         }
         if (value is IUnityObject concrete && concrete.ToAssetNode(name) is { } described)

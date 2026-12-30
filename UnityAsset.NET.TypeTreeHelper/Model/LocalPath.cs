@@ -1,4 +1,6 @@
-namespace UnityAsset.NET.TypeTreeHelper.Compiler;
+using UnityAsset.NET.TypeTreeHelper.Compiler;
+
+namespace UnityAsset.NET.TypeTreeHelper.Model;
 
 /// <summary>
 /// Where a generated local sits: the member it belongs to plus the roles between it and that member. Roles are a

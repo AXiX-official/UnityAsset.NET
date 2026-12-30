@@ -1,3 +1,4 @@
+using Microsoft.CodeAnalysis.CSharp;
 using UnityAsset.NET.Files.SerializedFiles;
 using UnityAsset.NET.IO;
 using UnityAsset.NET.IO.Reader;
@@ -17,7 +18,7 @@ public sealed class RuntimeTypeBindingTests
     private static TypeTreeRepr Node(string type, string name, params TypeTreeRepr[] children) =>
         TypeTreeRepr.Create(new TypeTreeNodeData(1, 0, type switch
         {
-            "int" or "float" => 4,
+            "int" or "uint" or "float" => 4,
             "char" => 1,
             _ => -1
         }, 0, 0, type, name), children);
@@ -27,7 +28,7 @@ public sealed class RuntimeTypeBindingTests
 
     private static object Read(TypeRegistry registry, UnityTypeSource source, IReader reader)
     {
-        var type = new SerializedType(source.ClassID, false, -1, null, new Hash128(Guid.NewGuid().ToByteArray()),
+        var type = new SerializedType(source.ClassId, false, -1, null, new Hash128(Guid.NewGuid().ToByteArray()),
             false, [], null, null, null, [], null);
         registry.LoadTypes(new Dictionary<Hash128, UnityTypeSource> { [type.TypeHash] = source });
         return registry.GetFactory(type)(reader);
@@ -63,11 +64,11 @@ public sealed class RuntimeTypeBindingTests
     public void ColliderContractBelongsOnlyToTheNestedLayout(bool rootFirst)
     {
         // Deliberately give both layouts m_Type. Only the nested one should get ICollider's uint.
-        var root = Source(Node("Component", "Base", Node("int", "m_Type"))) with { ClassID = 56, ClassName = "Collider" };
+        var root = Source(Node("Component", "Base", Node("int", "m_Type"))) with { ClassId = 56, ClassName = "Collider" };
         var collider = Node("Collider", "data", Node("int", "m_Type"));
         var array = Node("vector", "m_ColliderArray", Node("Array", "Array", Node("int", "size"), collider));
         var human = Node("Human", "m_Human", array);
-        var avatar = Source(Node("Avatar", "Base", human)) with { ClassID = 90, ClassName = "Avatar" };
+        var avatar = Source(Node("Avatar", "Base", human)) with { ClassId = 90, ClassName = "Avatar" };
 
         var builder = new SemanticModelBuilder();
         builder.Build(rootFirst ? root : avatar);
@@ -75,14 +76,21 @@ public sealed class RuntimeTypeBindingTests
 
         var asset = builder.DiscoveredTypes[("Collider", root.TypeTree.Hash)];
         Assert.Equal("IUnityAsset", asset.InterfaceName);
-        Assert.Equal("int", Assert.Single(asset.Fields).DeclaredTypeSyntax.ToString());
+        var rootField = Assert.Single(asset.Fields);
+        Assert.Equal("int", rootField.DeclaredTypeSyntax.ToString());
+        Assert.Equal(FieldTypeSource.NoInterface, rootField.TypeSource);
+        Assert.Null(rootField.Contract);
 
         var field = Assert.Single(builder.DiscoveredTypes[("Human", human.Hash)].Fields);
         Assert.Equal("ICollider[]?", field.DeclaredTypeSyntax.ToString());
-        var vector = Assert.IsType<VectorTypeInfo>(field.TypeInfo);
+        Assert.Equal(FieldNullability.NullableReference, field.Conversion.Nullability);
+        var vector = Assert.IsType<ArrayTypeInfo>(field.TypeInfo);
         Assert.Equal("ICollider[]", vector.ToTypeSyntax().ToString());
         var element = Assert.IsType<ClassTypeInfo>(vector.ElementType);
-        Assert.Equal("uint", Assert.Single(element.Fields).DeclaredTypeSyntax.ToString());
+        var nestedField = Assert.Single(element.Fields);
+        Assert.Equal("uint", nestedField.DeclaredTypeSyntax.ToString());
+        Assert.Equal(FieldTypeSource.InterfaceMember, nestedField.TypeSource);
+        Assert.Equal(FieldConversionKind.SignedToUnsigned, nestedField.Conversion.Kind);
     }
 
     [Theory]
@@ -126,6 +134,51 @@ public sealed class RuntimeTypeBindingTests
         using (var writer = new CustomStreamWriter(output, Endianness.LittleEndian, leaveOpen: true))
             clip.Write(writer);
         Assert.Equal(bytes, output.ToArray());
+    }
+
+    [Fact]
+    public void OptionalMembersKeepTheirContractWhenTheLayoutClosesGenericTypes()
+    {
+        var frame = Node("Keyframe", "frame", Node("float", "time"), Node("float", "value"),
+            Node("int", "weightedMode"), Node("float", "inWeight"));
+        var root = new SemanticModelBuilder().Build(Source(Node("Clip", "Base", frame)))!;
+        var fields = Assert.IsType<ClassTypeInfo>(Assert.Single(root.Fields).TypeInfo).Fields;
+
+        Assert.Equal(FieldTypeSource.InterfaceMember, fields[2].TypeSource);
+        Assert.Equal(FieldNullability.NullableValue, fields[2].Conversion.Nullability);
+        Assert.Equal(FieldTypeSource.GenericLayout, fields[3].TypeSource);
+        Assert.True(fields[3].Contract?.IsOptional);
+        Assert.Equal(FieldNullability.None, fields[3].Conversion.Nullability);
+    }
+
+    [Fact]
+    public void ShaderOffsetsSelectTheUnionArmByArrayDepth()
+    {
+        static TypeTreeRepr Vector(string name, TypeTreeRepr item) =>
+            Node("vector", name, Node("Array", "Array", Node("int", "size"), item));
+
+        var item = Node("uint", "data");
+        var builder = new SemanticModelBuilder();
+        foreach (var (element, arm) in new[] { (item, 0), (Vector("data", item), 1) })
+        {
+            var tree = Node("Shader", "Base", Vector("offsets", element));
+            var field = Assert.Single(builder.Build(Source(tree) with { ClassName = "Shader" })!.Fields);
+            Assert.Equal(new FieldConversion(FieldConversionKind.Union, FieldNullability.None, arm), field.Conversion);
+        }
+    }
+
+    [Fact]
+    public void ConversionIgnoresFormattingAndRequiresAnExactUnionArm()
+    {
+        static FieldConversion Classify(string wire, string property) =>
+            FieldConversion.Classify(SyntaxFactory.ParseTypeName(wire), SyntaxFactory.ParseTypeName(property));
+
+        Assert.Equal(FieldConversionKind.Identity, Classify("ValueTuple<string,int>[]", "ValueTuple<string, int>[]").Kind);
+        Assert.Equal(FieldConversionKind.Unsupported, Classify("int", "ulong").Kind);
+        Assert.Equal(FieldConversionKind.MissingUnionArm, Classify("int", "RefSum<uint, string>").Kind);
+        Assert.Equal(FieldConversionKind.AmbiguousUnionArm, Classify("int", "RefSum<int, int>").Kind);
+        Assert.Equal(new FieldConversion(FieldConversionKind.Union, FieldNullability.NullableValue, 0),
+            Classify("int[]", "RefSum<int[], ulong[]>?"));
     }
 
     [Fact]

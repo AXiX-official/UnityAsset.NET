@@ -1,4 +1,4 @@
-namespace UnityAsset.NET.TypeTreeHelper.Diagnostics;
+namespace UnityAsset.NET.UnityTypeGen;
 
 public sealed record DiagnosticLocation(string? ClassName = null, string? UnityVersion = null, string? MemberPath = null)
 {

@@ -47,7 +47,7 @@ internal sealed record SessionTypeCatalog(
         foreach (var (type, resolver) in pending)
         {
             var version = resolver.Version;
-            if (byVersion.TryGetValue((type.TypeHash, version), out var known) && known.ClassID == type.TypeID)
+            if (byVersion.TryGetValue((type.TypeHash, version), out var known) && known.ClassId == type.TypeID)
             {
                 bindings[type] = known;
                 continue;
@@ -77,11 +77,11 @@ internal sealed record SessionTypeCatalog(
             if (!sources.TryAdd(type.TypeHash, source))
             {
                 var prior = sources[type.TypeHash];
-                if (prior.ClassID != source.ClassID || prior.ClassName != source.ClassName ||
+                if (prior.ClassId != source.ClassId || prior.ClassName != source.ClassName ||
                     !prior.TypeTree.Equals(source.TypeTree))
                     throw new InvalidDataException($"Conflicting declarations for type hash {type.TypeHash}: " +
-                        $"{prior.ClassName} ({prior.ClassID}, {prior.UnityVersion}) and " +
-                        $"{source.ClassName} ({source.ClassID}, {source.UnityVersion}).");
+                        $"{prior.ClassName} ({prior.ClassId}, {prior.UnityVersion}) and " +
+                        $"{source.ClassName} ({source.ClassId}, {source.UnityVersion}).");
             }
 
             byVersion.TryAdd((type.TypeHash, source.UnityVersion), source);

@@ -5,8 +5,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using UnityAsset.NET.TypeTreeHelper;
-using UnityAsset.NET.TypeTreeHelper.Compiler;
-using UnityAsset.NET.TypeTreeHelper.Diagnostics;
+using UnityAsset.NET.TypeTreeHelper.Model;
 using UnityAsset.NET.TypeTreeHelper.Schema;
 using UnityAsset.NET.UnityTypeGen.Model;
 
@@ -14,8 +13,6 @@ namespace UnityAsset.NET.UnityTypeGen;
 
 public class InterfaceGenerator
 {
-    private Dictionary<string, List<(UnityVersion, TypeTreeRepr)>> _subNodes = new();
-
     public static string RootClassFolderName { get; set; } = "Classes";
     public static string SubClassFolderName { get; set; } = "Interfaces";
 
@@ -27,29 +24,6 @@ public class InterfaceGenerator
     private readonly Dictionary<string, HashSet<string>> _referencedInterfaces = new();
     private readonly HashSet<string> _generatedInterfaces = new();
 
-    // Hand-written interfaces that have no generated counterpart. A hand-written partial sharing a name with a
-    // generated interface extends it instead, and is already in _generatedInterfaces.
-    private static readonly HashSet<string> HandWrittenInterfaces =
-    [
-        "INamedObject", "IUnityAsset", "IUnityObject", "IPreDefinedInterface", "IPreDefinedObject",
-        "IAnimationCurve", "IKeyframe", "IMonoBehaviour", "IAnimatorController", "IAnimatorOverrideController",
-        "IRuntimeAnimatorController", "Renderer",
-    ];
-
-    /// <summary>
-    /// The base interfaces of generated ones that the type trees do not state, because a hand-written partial used to
-    /// declare them. Generation emits them now, so the hierarchy is stated once, in the generated output.
-    /// </summary>
-    private static readonly Dictionary<string, string[]> DeclaredBaseInterfaces = new(StringComparer.Ordinal)
-    {
-        ["IAnimation"] = ["IComponent"],
-        ["IAnimator"] = ["IComponent"],
-        ["IMeshFilter"] = ["IComponent"],
-        ["IMeshRenderer"] = ["IComponent", "Renderer"],
-        ["ISkinnedMeshRenderer"] = ["IComponent", "Renderer"],
-        ["ITransform"] = ["IComponent"],
-    };
-    
     public void GenerateInterfaces(string outputDirectory, IReadOnlyDictionary<string, IReadOnlyList<(UnityVersion, TypeTreeRepr)>> rootTypeNodesMap)
     {
         ValidateNamedFields(rootTypeNodesMap);
@@ -61,36 +35,23 @@ public class InterfaceGenerator
         var rootClassDir = Path.Combine(outputDirectory, RootClassFolderName);
         var subClassDir = Path.Combine(outputDirectory, SubClassFolderName);
 
-        // Nothing on disk is touched until every interface has been generated and checked - see the end of this method.
-        // Cleaning up first and validating last is what left the checked-in interfaces half rewritten when a run
-        // reported a problem: the old files were gone and the new ones were already in place.
-        
-        // A class whose name a nested structure already owns gets no interface of its own; the structure keeps it.
-        // A class a hand-written stand-in covers gets no interface either: the stand-in is what the runtime resolves
-        // the name to, so an interface generated for it would have no implementation but that one and no consumer.
-        var includedRootTypes = rootTypeNodesMap.Where(kvp =>
-            !Helper.ExcludedTypes.Contains(kvp.Key) && !Helper.ClassInterfacesTakenByNestedTypes.Contains(kvp.Key)
-            && !Helper.PreDefinedTypes.Contains(kvp.Key) && !Helper.NoInterfaceTypes.Contains(kvp.Key)
-            && (Helper.IncludedTypes.Contains(kvp.Key) || Helper.IncludedPPTrGenricTypes.Contains(kvp.Key))
-        ).ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
-        
-        var excludedRootTypes = rootTypeNodesMap.Where(kvp =>
-            !includedRootTypes.ContainsKey(kvp.Key)
-        ).Select(kvp => kvp.Value);
-        
-        DiscoverAllSubNodes(includedRootTypes.Values, out var subNodes);
-        DiscoverLeftSubNodes(excludedRootTypes, subNodes);
-        
-        _subNodes = subNodes.ToDictionary(
-            kvp => kvp.Key,
-            kvp => kvp.Value.Select(v => (v.Value, v.Key)).ToList()
-        );
-        
+        var includedRootTypes = rootTypeNodesMap
+            .Where(pair => InterfaceGenerationPolicy.ShouldGenerateRootInterface(pair.Key))
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        var excludedRootTypes = rootTypeNodesMap
+            .Where(pair => !includedRootTypes.ContainsKey(pair.Key))
+            .Select(pair => pair.Value);
+
+        var subNodes = new Dictionary<string, Dictionary<TypeTreeRepr, UnityVersion>>(StringComparer.Ordinal);
+        DiscoverNestedTypes(includedRootTypes.Values, subNodes, includeNewTypes: true);
+        DiscoverNestedTypes(excludedRootTypes, subNodes, includeNewTypes: false);
+
         var schemas = new Dictionary<string, UnityTypeSchema>(StringComparer.Ordinal);
         foreach (var (className, rootNodes) in includedRootTypes)
-            schemas[$"I{className}"] = UnitySchemaBuilder.Build(className, rootNodes);
-        foreach (var (className, subNodeList) in _subNodes)
-            schemas[$"I{className}"] = UnitySchemaBuilder.Build(className, subNodeList);
+            schemas[InterfaceResolver.GetName(className)] = UnitySchemaBuilder.Build(className, rootNodes);
+        foreach (var (className, layouts) in subNodes)
+            schemas[InterfaceResolver.GetName(className)] = UnitySchemaBuilder.Build(className,
+                layouts.Select(pair => (pair.Value, pair.Key)).ToList());
 
         var schemaEntries = new Dictionary<string, (string BaseInterface, UnityTypeSchema Schema)>(StringComparer.Ordinal);
 
@@ -100,7 +61,7 @@ public class InterfaceGenerator
 
         foreach (var (className, _) in includedRootTypes)
         {
-            var interfaceName = $"I{className}";
+            var interfaceName = InterfaceResolver.GetName(className);
             var schema = schemas[interfaceName];
             var compilationUnit = GenerateClassInterface(schema, true, InheritedMembers(interfaceName, schemas), out var baseInterface);
             schemaEntries[interfaceName] = (baseInterface, schema);
@@ -109,9 +70,9 @@ public class InterfaceGenerator
             _generatedInterfaces.Add(interfaceName);
         }
 
-        foreach (var (className, _) in _subNodes)
+        foreach (var (className, _) in subNodes)
         {
-            var interfaceName = $"I{className}";
+            var interfaceName = InterfaceResolver.GetName(className);
             var schema = schemas[interfaceName];
             var subCompilationUnit = GenerateClassInterface(schema, false, InheritedMembers(interfaceName, schemas), out var baseInterface);
             schemaEntries[interfaceName] = (baseInterface, schema);
@@ -171,7 +132,7 @@ public class InterfaceGenerator
             {
                 declaredNames.Add(member.Name);
 
-                var name = Helper.SanitizeName(member.Name);
+                var name = CSharpIdentifier.SanitizeName(member.Name);
                 if (spellings.TryGetValue(name, out var other))
                     _diagnostics.Report(
                         DiagnosticCodes.MemberNameCollision,
@@ -290,9 +251,9 @@ public class InterfaceGenerator
             // The runtime looks a member up by the name the interface spells it with, so the table records that name,
             // and it keeps the declared type verbatim: a version-optional member keeps its "?".
             foreach (var member in entry.Schema.Members()
-                         .OrderBy(member => Helper.SanitizeName(member.Name), StringComparer.Ordinal))
+                         .OrderBy(member => CSharpIdentifier.SanitizeName(member.Name), StringComparer.Ordinal))
             {
-                var name = Helper.SanitizeName(member.Name);
+                var name = CSharpIdentifier.SanitizeName(member.Name);
                 var declaredType = member.IsVersionOptional ? $"{member.ResolvedType}?" : member.ResolvedType;
                 builder.AppendLine($"            new(\"{name}\", \"{declaredType}\", "
                     + $"{(member.IsVersionOptional ? "true" : "false")}),");
@@ -323,7 +284,7 @@ public class InterfaceGenerator
     {
         foreach (var (referenced, owners) in _referencedInterfaces)
         {
-            if (_generatedInterfaces.Contains(referenced) || HandWrittenInterfaces.Contains(referenced))
+            if (_generatedInterfaces.Contains(referenced) || InterfaceGenerationPolicy.IsHandWritten(referenced))
                 continue;
 
             _diagnostics.Report(
@@ -335,103 +296,40 @@ public class InterfaceGenerator
         }
     }
     
-    private void DiscoverSubNodesRecursive(TypeTreeRepr node, in Dictionary<string, Dictionary<TypeTreeRepr, UnityVersion>> subNodes, UnityVersion version)
+    private static void DiscoverNestedTypes(
+        IEnumerable<IEnumerable<(UnityVersion, TypeTreeRepr)>> roots,
+        Dictionary<string, Dictionary<TypeTreeRepr, UnityVersion>> types,
+        bool includeNewTypes)
     {
-        foreach (var subNode in node.SubNodes)
-        {
-            var type = subNode.ResolvedTypeName;
-        
-            if (subNode.IsGenericPPtr)
-                type = "PPtr";
-            
-            if (subNode.IsPrimitive)
-                continue;
-            
-            if (subNode.Type is not (NodeType.Array or NodeType.Vector or NodeType.Map or NodeType.Pair) && !Helper.ExcludedBasicTypes.Contains(type) && !Helper.NoInterfaceTypes.Contains(type) && !Helper.ExcludedTypes.Contains(type))
-            {
-                if (!subNodes.TryGetValue(type, out var dict))
-                {
-                    subNodes[type] = dict = new();
-                }
+        foreach (var history in roots)
+        foreach (var (version, root) in history)
+            Visit(root, version, includeNewTypes);
 
-                if (dict.TryGetValue(subNode, out var otherVersion))
-                {
-                    if (version < otherVersion)
-                        dict[subNode] = version;
-                }
-                else
-                {
-                    dict[subNode] = version;
-                }
-            }
-
-            DiscoverSubNodesRecursive(subNode, subNodes, version);
-        }
-    }
-    
-    private void DiscoverLeftSubNodesRecursive(TypeTreeRepr node, Dictionary<string, Dictionary<TypeTreeRepr, UnityVersion>> subNodes, UnityVersion version, bool forceAdd = false)
-    {
-        foreach (var subNode in node.SubNodes)
+        void Visit(TypeTreeRepr parent, UnityVersion version, bool includeNew)
         {
-            var type = subNode.ResolvedTypeName;
-        
-            if (subNode.IsGenericPPtr)
-                type = "PPtr";
-            
-            if (subNode.IsPrimitive)
-                continue;
-            
-            if (subNodes.TryGetValue(type, out var dict))
+            foreach (var node in parent.SubNodes)
             {
-                if (dict.TryGetValue(subNode, out var otherVersion))
+                if (node.IsPrimitive)
+                    continue;
+
+                if (InterfaceGenerationPolicy.GetNestedInterfaceType(node) is { } name)
                 {
-                    if (version < otherVersion)
-                        dict[subNode] = version;
-                }
-                else
-                {
-                    dict[subNode] = version;
-                }
-                forceAdd = true;
-            }
-            else if (forceAdd)
-            {
-                if (subNode.Type is not (NodeType.Array or NodeType.Vector or NodeType.Map or NodeType.Pair) && !Helper.ExcludedBasicTypes.Contains(type) && !Helper.NoInterfaceTypes.Contains(type) && !Helper.ExcludedTypes.Contains(type))
-                {
-                    subNodes[type] = dict = new();
-                    if (dict.TryGetValue(subNode, out var otherVersion))
+                    if (types.TryGetValue(name, out var layouts))
                     {
-                        if (version < otherVersion)
-                            dict[subNode] = version;
+                        // The second pass starts collecting dependencies here, including later siblings.
+                        includeNew = true;
                     }
-                    else
+                    else if (includeNew)
                     {
-                        dict[subNode] = version;
+                        types[name] = layouts = new();
                     }
-                }
-            }
-            
-            DiscoverLeftSubNodesRecursive(subNode, subNodes, version, forceAdd);
-        }
-    }
-    
-    private void DiscoverLeftSubNodes(IEnumerable<IEnumerable<(UnityVersion, TypeTreeRepr)>> allNodes, Dictionary<string, Dictionary<TypeTreeRepr, UnityVersion>> subNodes)
-    {
-        foreach (var nodes in allNodes)
-        foreach (var (version, rootNode) in nodes)
-        {
-            DiscoverLeftSubNodesRecursive(rootNode, subNodes, version);
-        }
-    }
 
-    private void DiscoverAllSubNodes(IEnumerable<IEnumerable<(UnityVersion, TypeTreeRepr)>> allNodes, out Dictionary<string, Dictionary<TypeTreeRepr, UnityVersion>> subNodes)
-    {
-        subNodes = new();
-    
-        foreach (var nodes in allNodes)
-        foreach (var (version, rootNode) in nodes)
-        {
-            DiscoverSubNodesRecursive(rootNode, subNodes, version);
+                    if (layouts != null && (!layouts.TryGetValue(node, out var first) || version < first))
+                        layouts[node] = version;
+                }
+
+                Visit(node, version, includeNew);
+            }
         }
     }
 
@@ -461,10 +359,7 @@ public class InterfaceGenerator
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
 
-        if (!DeclaredBaseInterfaces.TryGetValue(interfaceName, out var declaredBaseInterfaces))
-            return names;
-
-        foreach (var baseInterface in declaredBaseInterfaces)
+        foreach (var baseInterface in InterfaceGenerationPolicy.GetAdditionalBases(interfaceName))
             Add(baseInterface, names);
 
         return names;
@@ -473,20 +368,19 @@ public class InterfaceGenerator
         {
             if (schemas.TryGetValue(name, out var baseSchema))
                 foreach (var member in baseSchema.Members())
-                    into.Add(Helper.SanitizeName(member.Name));
+                    into.Add(CSharpIdentifier.SanitizeName(member.Name));
             else if (HandWrittenInterfaceSchema.Entries.TryGetValue(name, out var handWritten))
                 foreach (var member in handWritten.Members)
                     into.Add(member.Name);
 
-            if (DeclaredBaseInterfaces.TryGetValue(name, out var deeper))
-                foreach (var baseInterface in deeper)
-                    Add(baseInterface, into);
+            foreach (var baseInterface in InterfaceGenerationPolicy.GetAdditionalBases(name))
+                Add(baseInterface, into);
         }
     }
 
     private CompilationUnitSyntax GenerateClassInterface(UnityTypeSchema schema, bool isRootClass, HashSet<string> inheritedMembers, out string baseInterface)
     {
-        var className = schema.Name;
+        var interfaceName = InterfaceResolver.GetName(schema.Name);
 
         var usingDirectives = SyntaxFactory.List([
             SyntaxFactory.UsingDirective(SyntaxFactory.ParseName("UnityAsset.NET.Types.PreDefined.Types"))
@@ -499,13 +393,12 @@ public class InterfaceGenerator
         baseInterface = isRootClass ? (schema.IsNamedAsset ? "INamedObject" : "IUnityAsset") : "IPreDefinedInterface";
 
         var baseInterfaces = new List<string> { baseInterface };
-        if (DeclaredBaseInterfaces.TryGetValue($"I{className}", out var declaredBaseInterfaces))
-            baseInterfaces.AddRange(declaredBaseInterfaces);
+        baseInterfaces.AddRange(InterfaceGenerationPolicy.GetAdditionalBases(interfaceName));
 
         foreach (var name in baseInterfaces)
-            RecordReferences($"I{className}", name);
+            RecordReferences(interfaceName, name);
 
-        var interfaceDeclaration = SyntaxFactory.InterfaceDeclaration($"I{className}")
+        var interfaceDeclaration = SyntaxFactory.InterfaceDeclaration(interfaceName)
             .AddModifiers(
                 SyntaxFactory.Token(SyntaxKind.PublicKeyword),
                 SyntaxFactory.Token(SyntaxKind.PartialKeyword))
@@ -519,9 +412,9 @@ public class InterfaceGenerator
         // and nowhere else.
         foreach (var member in schema.Members())
         {
-            var memberName = Helper.SanitizeName(member.Name);
+            var memberName = CSharpIdentifier.SanitizeName(member.Name);
             var typeName = member.IsVersionOptional ? $"{member.ResolvedType}?" : member.ResolvedType;
-            RecordReferences($"I{className}", member.ResolvedType);
+            RecordReferences(interfaceName, member.ResolvedType);
 
             var modifiers = new List<SyntaxToken> { SyntaxFactory.Token(SyntaxKind.PublicKeyword) };
             if (inheritedMembers.Contains(memberName))

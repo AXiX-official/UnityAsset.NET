@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using UnityAsset.NET.TypeTreeHelper.Model;
 using UnityAsset.NET.TypeTreeHelper.Compiler.IR;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
@@ -21,7 +22,7 @@ public partial class RoslynTypeBuilder
     {
         if (NamespaceDeclaration == null)
             throw new NullReferenceException("NamespaceDeclaration is null. Set NamespaceDeclaration before building classes.");
-
+        
         var classDeclaration = ClassDeclaration(typeInfo.GeneratedClassName)
             .AddModifiers(Token(SyntaxKind.PublicKeyword))
             .AddBaseListTypes(SimpleBaseType(ParseTypeName(typeInfo.InterfaceName)));
@@ -40,17 +41,14 @@ public partial class RoslynTypeBuilder
         var members = new List<MemberDeclarationSyntax> { classNameProperty };
 
         foreach (var fieldInfo in typeInfo.Fields)
-        {
-            var propertyDeclaration = PropertyDeclaration(
+            members.Add(PropertyDeclaration(
                     fieldInfo.DeclaredTypeSyntax,
                     fieldInfo.Name)
                 .AddModifiers(Token(SyntaxKind.PublicKeyword))
                 .AddAccessorListAccessors(
                     AccessorDeclaration(SyntaxKind.GetAccessorDeclaration).WithSemicolonToken(Token(SyntaxKind.SemicolonToken)),
                     AccessorDeclaration(SyntaxKind.SetAccessorDeclaration).WithSemicolonToken(Token(SyntaxKind.SemicolonToken))
-                );
-            members.Add(propertyDeclaration);
-        }
+                ));
         
         members.Add(BuildConstructor(typeInfo));
         members.Add(BuildWriteMethod(typeInfo));
@@ -120,13 +118,13 @@ public partial class RoslynTypeBuilder
 
     // For primitive types, a vector without alignment can be read as a single block of memory,
     // than cast to T[]. Will be constructed by IReader.ReadArrayBlock<T>
-    private static bool CanCopyScalars(VectorTypeInfo vector) =>
-        vector is {ElementRequireAlign: false, ElementType: PrimitiveTypeInfo primitive} && !IsString(primitive);
+    private static bool CanCopyScalars(ArrayTypeInfo array) =>
+        array is {ElementRequireAlign: false, ElementType: PrimitiveTypeInfo primitive} && !IsString(primitive);
 
     // For struct types, similar to scalars, will be constructed by ReadStructArray<T>.
-    private static bool CanCopyStructs(VectorTypeInfo vector) =>
-        vector is {ElementRequireAlign: false, ElementType: PredefinedTypeInfo predefined} 
-        && Helper.PreDefinedStructs.Contains(predefined.TypeTreeRepr.TypeName);
+    private static bool CanCopyStructs(ArrayTypeInfo array) =>
+        array is {ElementRequireAlign: false, ElementType: PredefinedTypeInfo predefined} 
+        && PredefinedTypeCatalog.IsStruct(predefined.TypeTreeRepr.TypeName);
 
     // For cross Unity version compatibility,
     // a property's public type can cast into
@@ -145,7 +143,7 @@ public partial class RoslynTypeBuilder
         {
             PrimitiveTypeInfo => !IsString(field.TypeInfo),
             PairTypeInfo => true,
-            PredefinedTypeInfo => Helper.PreDefinedStructs.Contains(field.TypeInfo.TypeTreeRepr.TypeName),
+            PredefinedTypeInfo => PredefinedTypeCatalog.IsStruct(field.TypeInfo.TypeTreeRepr.TypeName),
             _ => false,
         };
         if (nullable != null && (union || valueType))
