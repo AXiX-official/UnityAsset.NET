@@ -19,9 +19,9 @@ namespace UnityAsset.NET.BundleFiles
             DirectoryInfo = directoryInfo;
         }
 
-        public static BlocksAndDirectoryInfo Parse(IReader reader) => new BlocksAndDirectoryInfo(
+        public static BlocksAndDirectoryInfo Parse(IReader reader, uint version) => new (
             reader.ReadBytes(16),
-            reader.ReadArray(StorageBlockInfo.Parse),
+            reader.ReadArray(r => StorageBlockInfo.Parse(r, version)),
             reader.ReadArray(FileEntry.Parse)
         );
 

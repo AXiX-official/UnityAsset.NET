@@ -85,7 +85,7 @@ namespace UnityAsset.NET.BundleFiles
             var blocksInfoUncompressed = new byte[(int)header.UncompressedBlocksInfoSize];
             Compression.DecompressToBytes(blocksInfoBytes, blocksInfoUncompressed, compressionType);
             var blocksInfoUncompressedData = new MemoryReader(blocksInfoUncompressed);
-            var dataInfo = BlocksAndDirectoryInfo.Parse(blocksInfoUncompressedData);
+            var dataInfo = BlocksAndDirectoryInfo.Parse(blocksInfoUncompressedData, header.Version);
             if (dataInfo.BlocksInfo.Any(blockInfo => blockInfo.UncompressedSize > int.MaxValue))
             {
                 throw new Exception("Block size too large.");
@@ -159,7 +159,7 @@ namespace UnityAsset.NET.BundleFiles
                 throw new Exception(
                     $"UnityCN Encryption only support packing data with Lz4/Lz4HC, but {dataPacker} was set.");
 
-            using var blockWriter = BlockStreamWriter.GetBlockWriter(dataPacker, dataChunkSize);
+            using var blockWriter = BlockStreamWriter.GetBlockWriter(dataPacker, dataChunkSize, Header.Version >= 9);
 
             var directoryInfo = new List<FileEntry>();
             ulong offset = 0;
@@ -190,7 +190,7 @@ namespace UnityAsset.NET.BundleFiles
                     var compression = (CompressionType)(block.Flags & StorageBlockFlags.CompressionTypeMask);
                     if (compression is CompressionType.Lz4 or CompressionType.Lz4HC)
                         UnityCnInfo.EncryptBlock(blocks.Slice(position, size), size, index);
-
+                    // we assert BundleFile v9 cant have UnityCN encryption
                     position += size;
                 }
             }

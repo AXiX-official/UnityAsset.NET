@@ -14,16 +14,21 @@ namespace UnityAsset.NET.IO.Writer
         private bool _finished;
         public readonly List<StorageBlockInfo> BlockInfos = new();
         private long _alignBeginOffset;
+        protected readonly bool AlignBlock;
 
-        protected BlockStreamWriter(CompressionType compressionType, int chunkSize)
+        protected BlockStreamWriter(CompressionType compressionType, int chunkSize, bool alignBlock = false)
         {
             CompressionType = compressionType;
             ChunkSize = chunkSize;
             Stream = new MemoryStream();
             Endian = Endianness.BigEndian;
+            AlignBlock = alignBlock;
         }
 
-        public static BlockStreamWriter GetBlockWriter(CompressionType compressionType, int? chunkSize = null)
+        protected static int AlignChunkSize(int chunkSize) =>
+            chunkSize > int.MaxValue - 15 ? int.MaxValue - 15 : (chunkSize + 15) & ~15;
+
+        public static BlockStreamWriter GetBlockWriter(CompressionType compressionType, int? chunkSize = null, bool alignBlock = false)
         {
             if (chunkSize is <= 0)
                 throw new ArgumentOutOfRangeException(nameof(chunkSize), "A block size must be positive.");
@@ -32,10 +37,10 @@ namespace UnityAsset.NET.IO.Writer
                                    ?? (compressionType == CompressionType.Lzma ? Int32.MaxValue : Setting.DefaultChunkSize);
             return compressionType switch
             {
-                CompressionType.None => new NoneCompressionBlockStreamWriter(compressionType, defaultChunkSize),
-                CompressionType.Lz4 => new Lz4CompressionBlockStreamWriter(compressionType, defaultChunkSize),
-                CompressionType.Lz4HC => new Lz4CompressionBlockStreamWriter(compressionType, defaultChunkSize),
-                CompressionType.Lzma => new LzmaCompressionBlockStreamWriter(compressionType, defaultChunkSize),
+                CompressionType.None => new NoneCompressionBlockStreamWriter(compressionType, defaultChunkSize, alignBlock),
+                CompressionType.Lz4 => new Lz4CompressionBlockStreamWriter(compressionType, defaultChunkSize, alignBlock),
+                CompressionType.Lz4HC => new Lz4CompressionBlockStreamWriter(compressionType, defaultChunkSize, alignBlock),
+                CompressionType.Lzma => new LzmaCompressionBlockStreamWriter(compressionType, defaultChunkSize, alignBlock),
                 _ => throw new ArgumentOutOfRangeException(nameof(compressionType), compressionType, null)
             };
         }
@@ -104,8 +109,8 @@ namespace UnityAsset.NET.IO.Writer
 
     public class NoneCompressionBlockStreamWriter : BlockStreamWriter
     {
-        public NoneCompressionBlockStreamWriter(CompressionType compressionType, int chunkSize)
-            : base(compressionType, chunkSize)
+        public NoneCompressionBlockStreamWriter(CompressionType compressionType, int chunkSize, bool alignBlock = false)
+            : base(compressionType, alignBlock ? AlignChunkSize(chunkSize) : chunkSize, alignBlock)
         {
 
         }
@@ -155,7 +160,7 @@ namespace UnityAsset.NET.IO.Writer
             while (totalSize > 0)
             {
                 var chunkSize = Math.Min(totalSize, ChunkSize);
-                BlockInfos.Add(new StorageBlockInfo((uint)chunkSize, (uint)chunkSize, (StorageBlockFlags)CompressionType.None));
+                BlockInfos.Add(new StorageBlockInfo((uint)chunkSize, (uint)chunkSize, (StorageBlockFlags)CompressionType.None, AlignBlock ? checked((ulong)(Stream.Position - totalSize)) : null));
                 totalSize -= chunkSize;
             }
 
@@ -185,8 +190,8 @@ namespace UnityAsset.NET.IO.Writer
         private int BuffRemaining => ChunkSize - _bufferPos;
         private long _position;
 
-        public Lz4CompressionBlockStreamWriter(CompressionType compressionType, int chunkSize)
-            : base(compressionType, chunkSize)
+        public Lz4CompressionBlockStreamWriter(CompressionType compressionType, int chunkSize, bool alignBlock = false)
+            : base(compressionType, chunkSize, alignBlock)
         {
             _buffer = new byte[ChunkSize];
         }
@@ -266,6 +271,8 @@ namespace UnityAsset.NET.IO.Writer
         {
             var compressed = Compression.CompressToStream(_buffer.AsSpan(0, _bufferPos), CompressionType);
 
+            var blockStart = (ulong)Stream.Position;
+            
             if (compressed.Length < ChunkSize)
             {
                 compressed.CopyTo(Stream);
@@ -275,6 +282,13 @@ namespace UnityAsset.NET.IO.Writer
             {
                 Stream.Write(_buffer, 0, ChunkSize);
                 BlockInfos.Add(new StorageBlockInfo((uint)ChunkSize, (uint)ChunkSize, (StorageBlockFlags)CompressionType.None));
+            }
+
+            if (AlignBlock)
+            {
+                BlockInfos[^1].Offset = blockStart;
+                var pad = (16 - (int)(Stream.Position % 16)) % 16;
+                for (var i = 0; i < pad; i++) Stream.WriteByte(0);
             }
 
             CheckMemoryLimit();
@@ -312,8 +326,8 @@ namespace UnityAsset.NET.IO.Writer
         private bool _isBufferInMemory = true;
         private long _position;
 
-        public LzmaCompressionBlockStreamWriter(CompressionType compressionType, int chunkSize)
-            : base(compressionType, chunkSize)
+        public LzmaCompressionBlockStreamWriter(CompressionType compressionType, int chunkSize, bool alignBlock)
+            : base(compressionType, alignBlock ? AlignChunkSize(chunkSize) : chunkSize, alignBlock)
         {
             _bufferStream = new MemoryStream();
         }
@@ -392,10 +406,16 @@ namespace UnityAsset.NET.IO.Writer
             encoder.Code(_bufferStream, compressedStream, -1, -1, null);
 
             BlockInfos.Add(new StorageBlockInfo((uint)_bufferStream.Length, (uint)compressedStream.Length,
-                (StorageBlockFlags)CompressionType.Lzma));
+                (StorageBlockFlags)CompressionType.Lzma, AlignBlock ? checked((ulong)Stream.Position) : null));
 
             compressedStream.Position = 0;
             compressedStream.CopyTo(Stream);
+
+            if (AlignBlock)
+            {
+                var pad = (16 - (int)(Stream.Position % 16)) % 16;
+                for (var i = 0; i < pad; i++) Stream.WriteByte(0);
+            }
 
             _bufferStream = new MemoryStream();
             _isBufferInMemory = true;

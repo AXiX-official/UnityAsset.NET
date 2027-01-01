@@ -62,8 +62,11 @@ namespace UnityAsset.NET.IO.Reader
                 if (compressionType == CompressionType.None && block.CompressedSize != block.UncompressedSize)
                     throw new InvalidDataException(
                         $"Stored block {i} declares {block.CompressedSize} input bytes and {block.UncompressedSize} output bytes.");
-                if (compressionType != CompressionType.None)
+                if (compressionType != CompressionType.None ||
+                    (block.Offset.HasValue && i < blocks.Length - 1 && block.CompressedSize % 16 != 0))
                     _allStored = false;
+                if (block.Offset.HasValue && block.Offset.Value != currentOffset)
+                    throw new InvalidDataException($"Block {i} offset {block.Offset.Value} does not match {currentOffset}.");
                 layout[i] = new BlockInfo(
                     block.UncompressedSize,
                     block.CompressedSize,
@@ -72,6 +75,8 @@ namespace UnityAsset.NET.IO.Reader
                     compressionType
                 );
                 currentOffset = checked(currentOffset + block.CompressedSize);
+                if (block.Offset.HasValue)
+                    currentOffset = (currentOffset + 15) & ~15UL;
                 uncompressedOffset = checked(uncompressedOffset + block.UncompressedSize);
             }
 
