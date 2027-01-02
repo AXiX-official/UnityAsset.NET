@@ -92,7 +92,6 @@ public static class SerializedFileExtensions
         SharedSubTreeTable sharedSubTrees)
     {
         var extractedTypeTrees = sf.Metadata.ExtractedTypeTrees;
-        if (extractedTypeTrees.Count == 0) return;
         var hashes = extractedTypeTrees.Keys.ToArray();
         foreach (var hash in hashes)
         {
@@ -115,13 +114,10 @@ public static class SerializedFileExtensions
                 reader.Position = 0;
                 try
                 {
-                    SerializedType.ReadTypeTreeBlob(reader, sf.Header.Version, out var nodes, out var stringBufferBytes);
+                    SerializedType.ReadTypeTreeBlob(reader, sf.Header.Version, out var nodes, out var stringBufferBytes, out _, out var subTreeHashList);
                     serializedType.Nodes = nodes;
                     serializedType.StringBufferBytes = stringBufferBytes;
-                    if (sf.Header.Version >= SerializedFileFormatVersion.SharedSubTreeSupport)
-                    {
-                        serializedType.SubTreeHashList = reader.ReadArray(r => new Hash128(r));
-                    }
+                    serializedType.SubTreeHashList = subTreeHashList;
                 }
                 catch (Exception exception) when (ShouldDegrade(exception))
                 {
@@ -132,9 +128,7 @@ public static class SerializedFileExtensions
             }
             extractedTypeTrees[hash] = [];
         }
-        var notFound = extractedTypeTrees.Where(x => x.Value.Count != 0).ToArray();
-        if (sf.Header.Version >= SerializedFileFormatVersion.SharedSubTreeSupport &&
-            notFound.Length < extractedTypeTrees.Count)
+        if (sf.Header.Version >= SerializedFileFormatVersion.SharedSubTreeSupport)
         {
             sf.ReadExtractedSubTree(session, sharedSubTrees);
         }
@@ -147,6 +141,9 @@ public static class SerializedFileExtensions
     {
         foreach (var subTreeHash in sharedSubTrees.Hashes)
         {
+            if (sharedSubTrees.TryGet(subTreeHash, out var existing) && existing is not null)
+                continue;
+
             if (!session.TryGetLoadedFile(subTreeHash.ToString(), out var file))
                 continue;
 
@@ -163,7 +160,7 @@ public static class SerializedFileExtensions
                 // Leave the entry as it was. A type that actually references it fails during resolution.
             }
         }
-        foreach (var serializedType in sf.Metadata.Types)
+        foreach (var serializedType in sf.Metadata.Types.Concat(sf.Metadata.RefTypes ?? []))
         {
             if (serializedType.SubTreeHashList.Length == 0)
                 continue;

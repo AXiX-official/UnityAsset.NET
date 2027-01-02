@@ -1,6 +1,7 @@
 using System.Text;
 using UnityAsset.NET.Enums;
 using UnityAsset.NET.IO;
+using UnityAsset.NET.IO.Writer;
 
 namespace UnityAsset.NET.Files.SerializedFiles;
 
@@ -16,10 +17,12 @@ public sealed class SerializedFileMetadata
     public SerializedType[]? RefTypes;
     public string UserInformation;
     public Dictionary<Hash128, List<SerializedType>> ExtractedTypeTrees;
+    public SharedSubTreeEntry[] SharedSubTrees;
     
     public SerializedFileMetadata(string unityVersion, BuildTarget targetPlatform, bool typeTreeEnabled,
         SerializedType[] types, AssetFileInfo[] assetInfos, AssetPPtr[] scriptTypes,
-        AssetsFileExternal[] externals,SerializedType[]? refTypes, string userInformation, Dictionary<Hash128, List<SerializedType>> extractedTypeTrees)
+        AssetsFileExternal[] externals,SerializedType[]? refTypes, string userInformation, Dictionary<Hash128, List<SerializedType>> extractedTypeTrees,
+        SharedSubTreeEntry[]? sharedSubTrees = null)
     {
         UnityVersion = unityVersion;
         TargetPlatform = targetPlatform;
@@ -31,6 +34,7 @@ public sealed class SerializedFileMetadata
         RefTypes = refTypes;
         UserInformation = userInformation;
         ExtractedTypeTrees = extractedTypeTrees;
+        SharedSubTrees = sharedSubTrees ?? [];
     }
     
     /// <summary>
@@ -63,7 +67,9 @@ public sealed class SerializedFileMetadata
         SerializedType[]? refTypes = version >= SerializedFileFormatVersion.SupportsRefObject ?
             reader.ReadArray(r => SerializedType.Parse(r, version, typeTreeEnabled, true, extractedTypeTrees)) :
             null;
-        // Based on https://github.com/aelurum/AssetStudioMod
+        // Shared subtree table layout and per-file storage follow AssetRipper:
+        // https://github.com/AssetRipper/AssetRipper/blob/master/Source/AssetRipper.IO.Files/SerializedFiles/Parser/SerializedFileMetadata.cs
+        var sharedSubtreesInFile = new List<SharedSubTreeEntry>();
         if (version >= SerializedFileFormatVersion.SharedSubTreeSupport)
         {
             var sharedSubtreeCount = reader.ReadUInt32();
@@ -74,10 +80,11 @@ public sealed class SerializedFileMetadata
                 var subTreeInfo = subTreeBlobSize > 0
                     ? SubTreeInfo.Parse(reader, version)
                     : null; //extracted subTree
-                sharedSubTrees.TryAdd(subTreeHash, subTreeInfo);
+                sharedSubtreesInFile.Add(new SharedSubTreeEntry(subTreeHash, subTreeInfo));
+                sharedSubTrees.SetIfMissingOrEmpty(subTreeHash, subTreeInfo);
             }
             
-            foreach (var serializedType in types)
+            foreach (var serializedType in types.Concat(refTypes ?? []))
             {
                 if (serializedType.SubTreeHashList.Length == 0)
                     continue;
@@ -88,10 +95,10 @@ public sealed class SerializedFileMetadata
         }
         if (!reader.TryReadNullTerminatedString(out var userInformation))
             throw new IOException("Failed to read user information");
-        return new SerializedFileMetadata(unityVersion, targetPlatform, typeTreeEnabled, types, assetInfos, scriptTypes, externals, refTypes, userInformation, extractedTypeTrees);
+        return new SerializedFileMetadata(unityVersion, targetPlatform, typeTreeEnabled, types, assetInfos, scriptTypes, externals, refTypes, userInformation, extractedTypeTrees, sharedSubtreesInFile.ToArray());
     }
     
-    // Based on https://github.com/aelurum/AssetStudioMod
+    // Copy-based expansion follows AssetStudioMod.
     internal static TypeTreeNode[]? ResolveSubTrees(TypeTreeNode[] nodes, Hash128[] subTreeHashes,
         SharedSubTreeTable sharedSubTrees)
         => ResolveSubTrees(nodes, subTreeHashes, sharedSubTrees, new HashSet<Hash128>());
@@ -193,16 +200,29 @@ public sealed class SerializedFileMetadata
             writer.WriteArrayWithCount(RefTypes, (d, type) => type.Serialize(d, version, TypeTreeEnabled, true));
         }
 
-        // TODO:
-        /*if (version >= SerializedFileFormatVersion.SharedSubTreeSupport)
+        // Shared subtree table serialization follows AssetRipper:
+        // https://github.com/AssetRipper/AssetRipper/blob/master/Source/AssetRipper.IO.Files/SerializedFiles/Parser/SerializedFileMetadata.cs
+        if (version >= SerializedFileFormatVersion.SharedSubTreeSupport)
         {
-            var sharedSubtreeTypes = Types.Where(t => t.SubTreeHashList.Length != 0).ToArray();
-            writer.WriteInt32(sharedSubtreeTypes.Length);
-            foreach (var type in sharedSubtreeTypes)
+            writer.WriteUInt32((UInt32)SharedSubTrees.Length);
+            foreach (var entry in SharedSubTrees)
             {
-                
+                entry.Hash.Serialize(writer);
+                if (entry.Info is null)
+                {
+                    writer.WriteInt32(0);
+                    continue;
+                }
+
+                var tmpStream = new MemoryStream();
+                var tmpWriter = new CustomStreamWriter(tmpStream, writer.Endian);
+                entry.Info.Serialize(tmpWriter, version);
+                tmpWriter.Finish();
+                writer.WriteInt32(checked((int)tmpStream.Position));
+                tmpStream.Seek(0, SeekOrigin.Begin);
+                writer.WriteStream(tmpStream);
             }
-        }*/
+        }
         writer.WriteNullTerminatedString(UserInformation);
     }
     public override string ToString()

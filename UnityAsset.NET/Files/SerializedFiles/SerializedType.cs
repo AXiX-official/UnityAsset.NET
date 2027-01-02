@@ -19,6 +19,7 @@ public sealed class SerializedType
     public bool IsRefType;
     // Captured before an external type tree can populate Nodes.
     internal bool HasEmbeddedTypeTree { get; }
+    public int TypeTreeBlobVersion { get; }
     public TypeTreeNode[] Nodes;
     public byte[]? StringBufferBytes;
     public int[]? TypeDependencies;
@@ -26,10 +27,10 @@ public sealed class SerializedType
     public bool IsNamed;
     public Hash128[] SubTreeHashList;
 
-    public SerializedType(Int32 typeId, bool isStrippedType, Int16 scriptTypeIndex, Hash128? scriptIdHash, Hash128 typeHash, bool isRefType, TypeTreeNode[] nodes, byte[]? stringBufferBytes, int[]? typeDependencies, SerializedTypeReference? typeReference, Hash128[] subTreeHashList, Hash128? typeTreeHash)
+    public SerializedType(Int32 typeId, bool isStrippedType, Int16 scriptTypeIndex, Hash128? scriptIdHash, Hash128 typeHash, bool isRefType, TypeTreeNode[] nodes, byte[]? stringBufferBytes, int[]? typeDependencies, SerializedTypeReference? typeReference, Hash128[] subTreeHashList, Hash128? typeTreeHash, int typeTreeBlobVersion = 0, bool? hasEmbeddedTypeTree = null)
     {
         TypeID = typeId;
-        HasEmbeddedTypeTree = nodes.Length != 0;
+        HasEmbeddedTypeTree = hasEmbeddedTypeTree ?? nodes.Length != 0;
         IsStrippedType = isStrippedType;
         ScriptTypeIndex = scriptTypeIndex;
         ScriptIdHash = scriptIdHash;
@@ -54,6 +55,7 @@ public sealed class SerializedType
         
         TypeTreeHash = typeTreeHash;
         SubTreeHashList = subTreeHashList;
+        TypeTreeBlobVersion = typeTreeBlobVersion;
     }
 
     public static SerializedType Parse(IReader reader, SerializedFileFormatVersion version, bool typeTreeEnabled, bool isRefType, Dictionary<Hash128, List<SerializedType>> extractedTypeTrees)
@@ -74,7 +76,7 @@ public sealed class SerializedType
         SerializedTypeReference? typeReference = null;
         Hash128? typeTreeHash = null;
         bool isTypeTreeExtracted = false;
-        bool skipSubTreeHashList = false;
+        int typeTreeBlobVersion = 0;
         Hash128[] subTreeHashList = [];
         if (typeTreeEnabled)
         {
@@ -87,7 +89,7 @@ public sealed class SerializedType
                     var blobStart = reader.Position;
                     try
                     {
-                        ReadTypeTreeBlob(reader, version, out nodes, out stringBufferBytes);
+                        ReadTypeTreeBlob(reader, version, out nodes, out stringBufferBytes, out typeTreeBlobVersion, out subTreeHashList);
                     }
                     catch (Exception exception) when (exception is not OutOfMemoryException &&
                                                       !Setting.ThrowOnTypeTreeResolutionFailure)
@@ -102,7 +104,8 @@ public sealed class SerializedType
                         reader.Position = blobEnd;
                         nodes = [];
                         stringBufferBytes = null;
-                        skipSubTreeHashList = true;
+                        subTreeHashList = [];
+                        typeTreeBlobVersion = 0;
                     }
                 }
                 else
@@ -112,12 +115,7 @@ public sealed class SerializedType
             }
             else
             {
-                ReadTypeTreeBlob(reader, version, out nodes, out stringBufferBytes);
-            }
-
-            if (version >= SharedSubTreeSupport && !isTypeTreeExtracted && !skipSubTreeHashList)
-            {
-                subTreeHashList = reader.ReadArray(r => new Hash128(r));
+                ReadTypeTreeBlob(reader, version, out nodes, out stringBufferBytes, out typeTreeBlobVersion, out subTreeHashList);
             }
 
             if (version >= StoresTypeDependencies)
@@ -128,7 +126,7 @@ public sealed class SerializedType
                     typeDependencies = reader.ReadArray(r => r.ReadInt32());
             }
         }
-        var ret = new SerializedType(typeId, isStrippedType, scriptTypeIndex, scriptIdHash, typeHash, isRefType, nodes, stringBufferBytes, typeDependencies, typeReference, subTreeHashList, typeTreeHash);
+        var ret = new SerializedType(typeId, isStrippedType, scriptTypeIndex, scriptIdHash, typeHash, isRefType, nodes, stringBufferBytes, typeDependencies, typeReference, subTreeHashList, typeTreeHash, typeTreeBlobVersion, hasEmbeddedTypeTree: typeTreeEnabled && !isTypeTreeExtracted && stringBufferBytes != null);
 
         if (isTypeTreeExtracted)
         {
@@ -145,10 +143,11 @@ public sealed class SerializedType
         return ret;
     }
     
-    internal static void ReadTypeTreeBlob(IReader reader, SerializedFileFormatVersion version, out TypeTreeNode[] nodes, out byte[]? stringBufferBytes)
+    internal static void ReadTypeTreeBlob(IReader reader, SerializedFileFormatVersion version, out TypeTreeNode[] nodes, out byte[]? stringBufferBytes, out int typeTreeVersion, out Hash128[] subTreeHashList)
     {
+        typeTreeVersion = 0;
         if (version >= ExtractedTypeTreeSupport)
-            ValidTypeTreeHeader(reader, version);
+            typeTreeVersion = ReadTypeTreeHeader(reader, version);
         int typeTreeNodeCount = reader.ReadInt32();
         int stringBufferLen = reader.ReadInt32();
         nodes = reader.ReadArray(typeTreeNodeCount, r => TypeTreeNode.Parse(r, version));
@@ -166,9 +165,13 @@ public sealed class SerializedType
             throw new Exception(
                 $"The first node of TypeTreeNodes should have a level of 0 but gets {nodes[0].Level}");
         }
+
+        subTreeHashList = typeTreeVersion >= 33
+            ? reader.ReadArray(r => new Hash128(r))
+            : [];
     }
 
-    private static void ValidTypeTreeHeader(IReader reader, SerializedFileFormatVersion version)
+    private static int ReadTypeTreeHeader(IReader reader, SerializedFileFormatVersion version)
     {
         var typeTreeSign = reader.ReadInt32(); //0x7474686d ("tthm")
         if (typeTreeSign != 0x7474686d)
@@ -182,6 +185,7 @@ public sealed class SerializedType
                 throw new Exception($"TypeTree version {serializedFileVersion} does not match SerializedFile version {version}");
             }
         }
+        return typeTreeVersion;
     }
 
     private static string ReadString(IReader reader, uint value)
@@ -208,28 +212,30 @@ public sealed class SerializedType
             (isRefType && ScriptTypeIndex >= 0))
             ScriptIdHash?.Serialize(writer);
         TypeHash.Serialize(writer);
-        bool isTypeTreeExtracted = false;
+        bool isTypeTreeExtracted = !HasEmbeddedTypeTree;
         if (typeTreeEnabled)
         {
             if (version >= ExtractedTypeTreeSupport)
             {
                 TypeTreeHash!.Value.Serialize(writer);
-                var tmpStream = new MemoryStream();
-                var tmpWriter = new CustomStreamWriter(tmpStream);
-                WriteTypeTreeBlob(tmpWriter, version);
-                writer.WriteInt32(checked((int)tmpStream.Position));
-                tmpStream.Seek(0, SeekOrigin.Begin);
-                writer.WriteStream(tmpStream);
-                
-                if (Nodes.Length == 0) isTypeTreeExtracted = true;
+                if (isTypeTreeExtracted)
+                {
+                    writer.WriteInt32(0);
+                }
+                else
+                {
+                    var tmpStream = new MemoryStream();
+                    var tmpWriter = new CustomStreamWriter(tmpStream, writer.Endian);
+                    WriteTypeTreeBlob(tmpWriter, version, TypeTreeBlobVersion, SubTreeHashList);
+                    tmpWriter.Finish();
+                    writer.WriteInt32(checked((int)tmpStream.Position));
+                    tmpStream.Seek(0, SeekOrigin.Begin);
+                    writer.WriteStream(tmpStream);
+                }
             }
             else
             {
-                WriteTypeTreeBlob(writer, version);
-            }
-            if (version >= SharedSubTreeSupport && !isTypeTreeExtracted)
-            {
-                writer.WriteArrayWithCount(SubTreeHashList, (w, i) => i.Serialize(w));
+                WriteTypeTreeBlob(writer, version, TypeTreeBlobVersion, SubTreeHashList);
             }
             
             if (version >= StoresTypeDependencies)
@@ -244,22 +250,49 @@ public sealed class SerializedType
         }
     }
 
-    internal void WriteTypeTreeBlob(IWriter writer, SerializedFileFormatVersion version)
+    internal void WriteTypeTreeBlob(IWriter writer, SerializedFileFormatVersion version, int typeTreeBlobVersion = 0, Hash128[]? subTreeHashList = null)
+        => WriteTypeTreeBlob(writer, version, Nodes, StringBufferBytes, subTreeHashList, typeTreeBlobVersion);
+
+    internal static void WriteTypeTreeBlob(IWriter writer, SerializedFileFormatVersion version, TypeTreeNode[] nodes, byte[]? stringBufferBytes, Hash128[]? subTreeHashList, int typeTreeBlobVersion = 0)
     {
-        if (Nodes == null || StringBufferBytes == null)
+        if (nodes == null || stringBufferBytes == null)
             throw new NullReferenceException("Nodes or StringBufferBytes is null");
+        var blobVersion = typeTreeBlobVersion != 0 ? typeTreeBlobVersion : GetTypeTreeBlobVersion(version);
         if (version >= ExtractedTypeTreeSupport)
-            WriteTypeTreeHeader(writer, version);
-        writer.WriteInt32(Nodes.Length);
-        writer.WriteInt32(StringBufferBytes.Length);
-        writer.WriteArray(Nodes, (w, node) => node.Serialize(w));
-        writer.WriteBytes(StringBufferBytes);
+            WriteTypeTreeHeader(writer, blobVersion);
+        writer.WriteInt32(nodes.Length);
+        writer.WriteInt32(stringBufferBytes.Length);
+        writer.WriteArray(nodes, (w, node) => node.Serialize(w));
+        writer.WriteBytes(stringBufferBytes);
+        if (blobVersion >= 33)
+        {
+            subTreeHashList ??= [];
+            writer.WriteInt32(subTreeHashList.Length);
+            foreach (var subTreeHash in subTreeHashList)
+            {
+                subTreeHash.Serialize(writer);
+            }
+        }
     }
 
-    private static void WriteTypeTreeHeader(IWriter writer, SerializedFileFormatVersion version)
+    private static void WriteTypeTreeHeader(IWriter writer, int typeTreeVersion)
     {
         writer.WriteInt32(0x7474686d); // tthm
-        writer.WriteInt32((int)version);
+        writer.WriteInt32(typeTreeVersion);
+    }
+
+    private static int GetTypeTreeBlobVersion(SerializedFileFormatVersion version)
+    {
+        if (version < ExtractedTypeTreeSupport)
+            return 0;
+
+        return version switch
+        {
+            ExtractedTypeTreeSupport => 23,
+            < SharedSubTreeSupport => 32,
+            SharedSubTreeSupport => 33,
+            _ => 33,
+        };
     }
 
     public override string ToString()

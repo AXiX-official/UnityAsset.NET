@@ -26,6 +26,10 @@ public sealed class SharedSubTreeTable
 
     public bool TryAdd(Hash128 hash, SubTreeInfo? info) => _entries.TryAdd(hash, info);
 
+    /// <summary>Registers a missing entry or replaces an empty one, but never replaces a known tree.</summary>
+    public void SetIfMissingOrEmpty(Hash128 hash, SubTreeInfo? info) =>
+        _entries.AddOrUpdate(hash, info, (_, existing) => existing is null ? info : existing);
+
     /// <summary>Adds or replaces, for the pass that fills a table entry whose blob was extracted elsewhere.</summary>
     public void Set(Hash128 hash, SubTreeInfo? info) => _entries[hash] = info;
 
