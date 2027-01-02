@@ -2,6 +2,8 @@ using UnityAsset.NET.Enums;
 
 namespace UnityAsset.NET.AssetHelper.TextureHelper;
 
+internal readonly record struct MipChainInfo(int MipCount, int FirstMipLevel);
+
 internal static class TextureMipLayout
 {
     private readonly record struct BlockLayout(int Width, int Height, int Bytes, int MinBlocksX = 1, int MinBlocksY = 1);
@@ -136,6 +138,72 @@ internal static class TextureMipLayout
             throw new OverflowException("The mip chain is too large to fit in a byte array.");
 
         return (int)total;
+    }
+
+    public static MipChainInfo ResolveMipChainInfo(TextureFormat format, int width, int height, int mipCount,
+        int mipsStripped = 0, int? dataSize = null)
+    {
+        var maximum = GetMipCount(width, height);
+        if (maximum == 0)
+            return new MipChainInfo(0, 0);
+
+        var stripped = Math.Max(0, mipsStripped);
+        if (IsCrunched(format))
+            dataSize = null;
+
+        if (mipCount > 0)
+        {
+            if (stripped == 0)
+                return new MipChainInfo(Math.Min(mipCount, maximum), 0);
+
+            var candidates = new List<MipChainInfo>(4);
+            foreach (var first in new[] { stripped, 0 })
+            foreach (var count in new[] { mipCount - stripped, mipCount })
+            {
+                if (count > 0 && count <= maximum - first)
+                    candidates.Add(new MipChainInfo(count, first));
+            }
+
+            if (dataSize is int size)
+            {
+                foreach (var candidate in candidates)
+                {
+                    var candidateWidth = GetMipWidth(width, candidate.FirstMipLevel);
+                    var candidateHeight = GetMipHeight(height, candidate.FirstMipLevel);
+                    if (GetChainDataSize(format, candidateWidth, candidateHeight, candidate.MipCount) == size)
+                        return candidate;
+                }
+            }
+
+            // Without a data size, the serialized dimensions may already be the
+            // reduced dimensions. Only apply the strip offset when the mip count
+            // is smaller than a full chain for those dimensions.
+            if (mipCount <= maximum - stripped)
+                return new MipChainInfo(mipCount, stripped);
+            if (mipCount <= maximum)
+                return new MipChainInfo(mipCount, 0);
+            return new MipChainInfo(Math.Max(1, Math.Min(mipCount - stripped, maximum)), 0);
+        }
+
+        if (0 < stripped && stripped < maximum)
+        {
+            if (dataSize is int size)
+            {
+                var shiftedCount = maximum - stripped;
+                var candidateWidth = GetMipWidth(width, stripped);
+                var candidateHeight = GetMipHeight(height, stripped);
+                if (GetChainDataSize(format, candidateWidth, candidateHeight, shiftedCount) == size)
+                    return new MipChainInfo(shiftedCount, stripped);
+                if (GetChainDataSize(format, width, height, maximum) == size)
+                    return new MipChainInfo(maximum, 0);
+            }
+
+            // As above, prefer already-reduced dimensions when the data cannot
+            // tell us which layout is stored.
+            return new MipChainInfo(maximum, 0);
+        }
+
+        return new MipChainInfo(1, 0);
     }
 
     private static BlockLayout GetBlockLayout(TextureFormat format) => format switch

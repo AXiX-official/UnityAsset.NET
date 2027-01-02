@@ -21,7 +21,9 @@ public static class AssetManagerExtension
     }
 
     /// <summary>
-    /// Decodes one mip level. <paramref name="mipLevel"/> is the original Unity mip index; it defaults to mip 0.
+    /// Decodes one mip level. <paramref name="mipLevel"/> indexes the stored mip chain; it defaults to the first
+    /// stored mip. When <c>m_MipsStripped</c> is greater than zero, level 0 is the first stored mip rather than the
+    /// original full-resolution mip.
     /// </summary>
     public static DecodedTextureMip DecodeTexture2DMip(this IUnitySession session, ITexture2D tex,
         IVirtualFileInfo? src, int mipLevel = 0)
@@ -29,7 +31,8 @@ public static class AssetManagerExtension
         if (mipLevel < 0)
             throw new ArgumentOutOfRangeException(nameof(mipLevel), mipLevel, "Mip level must be non-negative.");
 
-        var mipCount = GetTextureMipCount(tex);
+        var chain = GetTextureMipChainInfo(tex);
+        var mipCount = chain.MipCount;
         if (mipCount == 0)
         {
             if (mipLevel != 0)
@@ -44,34 +47,37 @@ public static class AssetManagerExtension
                 $"Texture '{tex.m_Name}' has {mipCount} mip level(s).");
         }
 
-        var width = tex.m_Width;
-        var height = tex.m_Height;
-        var levelWidth = TextureHelper.TextureMipLayout.GetMipWidth(width, mipLevel);
-        var levelHeight = TextureHelper.TextureMipLayout.GetMipHeight(height, mipLevel);
+        var chainWidth = TextureHelper.TextureMipLayout.GetMipWidth(tex.m_Width, chain.FirstMipLevel);
+        var chainHeight = TextureHelper.TextureMipLayout.GetMipHeight(tex.m_Height, chain.FirstMipLevel);
+        var levelWidth = TextureHelper.TextureMipLayout.GetMipWidth(chainWidth, mipLevel);
+        var levelHeight = TextureHelper.TextureMipLayout.GetMipHeight(chainHeight, mipLevel);
         var format = (TextureFormat)tex.m_TextureFormat;
         var buildTarget = session.BuildTarget;
 
         if (TextureHelper.TextureMipLayout.IsCrunched(format))
         {
             var imageData = ReadAllTextureData(session, tex, src);
-            var pixels = TextureHelper.TextureHelper.DecodeMip(imageData, width, height, format, mipLevel, buildTarget).Data;
+            var pixels = TextureHelper.TextureHelper.DecodeMip(imageData, chainWidth, chainHeight, format, mipLevel, buildTarget).Data;
             return new DecodedTextureMip(mipLevel, levelWidth, levelHeight, pixels);
         }
 
-        var range = TextureHelper.TextureMipLayout.GetMipDataRange(format, width, height, mipLevel);
+        var range = TextureHelper.TextureMipLayout.GetMipDataRange(format, chainWidth, chainHeight, mipLevel);
         var levelData = ReadTextureData(session, tex, src, range.Offset, range.Size);
         var decoded = TextureHelper.TextureHelper.Decode(levelData, levelWidth, levelHeight, format, buildTarget);
         return new DecodedTextureMip(mipLevel, levelWidth, levelHeight, decoded);
     }
 
-    /// <summary>Decodes the full stored mip chain, largest level first.</summary>
+    /// <summary>Decodes the full stored mip chain, largest stored level first. Stripped levels are not included.</summary>
     public static IReadOnlyList<DecodedTextureMip> DecodeTexture2DAllMips(this IUnitySession session, ITexture2D tex,
         IVirtualFileInfo? src)
     {
-        var mipCount = GetTextureMipCount(tex);
+        var chain = GetTextureMipChainInfo(tex);
+        var mipCount = chain.MipCount;
         if (mipCount == 0)
             return [];
 
+        var chainWidth = TextureHelper.TextureMipLayout.GetMipWidth(tex.m_Width, chain.FirstMipLevel);
+        var chainHeight = TextureHelper.TextureMipLayout.GetMipHeight(tex.m_Height, chain.FirstMipLevel);
         var format = (TextureFormat)tex.m_TextureFormat;
         var buildTarget = session.BuildTarget;
         
@@ -79,13 +85,13 @@ public static class AssetManagerExtension
         if (TextureHelper.TextureMipLayout.IsCrunched(format))
         {
             var imageData = ReadAllTextureData(session, tex, src);
-            return TextureHelper.TextureHelper.DecodeAllMips(imageData, tex.m_Width, tex.m_Height, mipCount, format,
+            return TextureHelper.TextureHelper.DecodeAllMips(imageData, chainWidth, chainHeight, mipCount, format,
                 buildTarget);
         }
 
-        var totalSize = TextureHelper.TextureMipLayout.GetChainDataSize(format, tex.m_Width, tex.m_Height, mipCount);
+        var totalSize = TextureHelper.TextureMipLayout.GetChainDataSize(format, chainWidth, chainHeight, mipCount);
         var rawData = ReadTextureData(session, tex, src, 0, totalSize);
-        return TextureHelper.TextureHelper.DecodeAllMips(rawData, tex.m_Width, tex.m_Height, mipCount, format,
+        return TextureHelper.TextureHelper.DecodeAllMips(rawData, chainWidth, chainHeight, mipCount, format,
             buildTarget);
     }
 
@@ -108,20 +114,32 @@ public static class AssetManagerExtension
     public static SKBitmap DecodeSpriteToImage(this IUnitySession session, ISprite sprite, IVirtualFileInfo? src)
         => SpriteHelper.GetImage(session, sprite, src);
 
-    private static int GetTextureMipCount(ITexture2D tex)
+    private static TextureHelper.MipChainInfo GetTextureMipChainInfo(ITexture2D tex)
     {
         if (tex.m_Width <= 0 || tex.m_Height <= 0)
-            return 0;
+            return new TextureHelper.MipChainInfo(0, 0);
 
+        var format = (TextureFormat)tex.m_TextureFormat;
+        var stripped = Math.Max(0, tex.m_MipsStripped ?? 0);
         var maximumMipCount = TextureHelper.TextureMipLayout.GetMipCount(tex.m_Width, tex.m_Height);
-        var mipCount = tex.m_MipCount <= 0 ? 1 : tex.m_MipCount;
-        if (mipCount > maximumMipCount)
+        if (stripped == 0 && tex.m_MipCount > maximumMipCount)
         {
             throw new InvalidDataException(
-                $"Texture '{tex.m_Name}' declares {mipCount} mip level(s), but {tex.m_Width}x{tex.m_Height} can hold at most {maximumMipCount}.");
+                $"Texture '{tex.m_Name}' declares {tex.m_MipCount} mip level(s), but {tex.m_Width}x{tex.m_Height} can hold at most {maximumMipCount}.");
         }
 
-        return mipCount;
+        var dataSize = GetStoredTextureDataSize(tex);
+        return TextureHelper.TextureMipLayout.ResolveMipChainInfo(format, tex.m_Width, tex.m_Height, tex.m_MipCount,
+            stripped, dataSize);
+    }
+
+    private static int? GetStoredTextureDataSize(ITexture2D tex)
+    {
+        if (tex.image_data.size != 0)
+            return tex.image_data.data.Length;
+        if (tex.m_StreamData is not null && tex.m_StreamData.size != 0)
+            return checked((int)tex.m_StreamData.size);
+        return null;
     }
 
     private static byte[] ReadTextureData(IUnitySession session, ITexture2D tex, IVirtualFileInfo? src, int offset,
