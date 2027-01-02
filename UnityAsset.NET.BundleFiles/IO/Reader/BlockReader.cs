@@ -76,7 +76,7 @@ namespace UnityAsset.NET.IO.Reader
                 );
                 currentOffset = checked(currentOffset + block.CompressedSize);
                 if (block.Offset.HasValue)
-                    currentOffset = (currentOffset + 15) & ~15UL;
+                    currentOffset = Align.AlignUp(currentOffset, 16);
                 uncompressedOffset = checked(uncompressedOffset + block.UncompressedSize);
             }
 

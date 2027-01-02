@@ -234,18 +234,18 @@ namespace UnityAsset.NET.BundleFiles
             if (unityCnKey != null && UnityCnInfo != null)
                 header.Size += UnityCnInfo.SerializeSize;
             if (needAlignAfterHeader)
-                header.Size = Align(header.Size, 16);
+                header.Size = Align.AlignUp(header.Size, 16);
             if (!infoAtEnd)
             {
                 header.Size += compressedDataInfoStream.Length;
-                if (needAlignAfterInfo) header.Size = Align(header.Size, 16);
+                if (needAlignAfterInfo) header.Size = Align.AlignUp(header.Size, 16);
             }
 
             header.Size += blockStream.Length;
             if (infoAtEnd)
             {
                 header.Size += compressedDataInfoStream.Length;
-                if (needAlignAfterInfo) header.Size = Align(header.Size, 16);
+                if (needAlignAfterInfo) header.Size = Align.AlignUp(header.Size, 16);
             }
 
             header.Serialize(writer);
@@ -272,14 +272,6 @@ namespace UnityAsset.NET.BundleFiles
             var pos = writer.Position;
             Serialize(writer);
             return (ulong)(writer.Position - pos);
-        }
-
-        private static long Align(long size, int alignment)
-        {
-            var offset = size % alignment;
-            if (offset == 0)
-                return size;
-            return size + alignment - offset;
         }
 
         public override string ToString()

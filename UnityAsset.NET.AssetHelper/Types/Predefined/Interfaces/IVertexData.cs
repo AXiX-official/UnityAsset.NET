@@ -41,7 +41,7 @@ public static class IVertexDataExtension
                 frequency = 0
             });
             offset = checked(offset + data.m_VertexCount * stride);
-            offset = checked(offset + (16u - 1u)) & ~(16u - 1u); // align to 16 bytes
+            offset = Align.AlignUp(offset, 16);
         }
 
         return streams;

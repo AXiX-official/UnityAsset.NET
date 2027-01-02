@@ -1,4 +1,5 @@
 using UnityAsset.NET.BundleFiles;
+using UnityAsset.NET.IO;
 using UnityAsset.NET.IO.Reader;
 
 namespace UnityAsset.NET.FileSystem;
@@ -68,7 +69,7 @@ public sealed class MultipleBundleTransform : VirtualFileTransform
                 var reader = new MemoryReader(probe.AsMemory(0, prefix.Length));
                 var header = Header.Parse(reader);
                 var size = header.Size;
-                var minimum = header.NeedAlign() ? (reader.Position + 15) & ~15L : reader.Position;
+                var minimum = header.NeedAlign() ? Align.AlignUp(reader.Position, 16) : reader.Position;
                 if (size < minimum || size > remaining || header.CompressedBlocksInfoSize > size - minimum)
                     throw new InvalidDataException($"Invalid UnityFS size {size} with {remaining} bytes remaining.");
 

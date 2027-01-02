@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using IOAlign = UnityAsset.NET.IO.Align;
 
 namespace UnityAsset.NET.IO
 {
@@ -19,13 +20,10 @@ namespace UnityAsset.NET.IO
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="alignment"/> is zero.</exception>
         public void Align(uint alignment)
         {
-            if (alignment == 0)
-                throw new ArgumentOutOfRangeException(nameof(alignment));
-
             var position = Position;
-            var offset = position % alignment;
-            if (offset != 0)
-                Position = position + Math.Min(alignment - offset, Length - position);
+            var padding = IOAlign.Padding(position, alignment);
+            if (padding != 0)
+                Position = position + Math.Min(padding, Length - position);
         }
 
         /// <summary>

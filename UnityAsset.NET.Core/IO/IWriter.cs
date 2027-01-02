@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using IOAlign = UnityAsset.NET.IO.Align;
 
 namespace UnityAsset.NET.IO
 {
@@ -14,12 +15,9 @@ namespace UnityAsset.NET.IO
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="alignment"/> is zero.</exception>
         public void Align(uint alignment)
         {
-            if (alignment == 0)
-                throw new ArgumentOutOfRangeException(nameof(alignment));
-
-            var offset = Position % alignment;
-            if (offset != 0)
-                WriteBytes(0, (ulong)(alignment - offset));
+            var padding = IOAlign.Padding(Position, alignment);
+            if (padding != 0)
+                WriteBytes(0, (ulong)padding);
         }
 
         public Endianness Endian { get; set; }

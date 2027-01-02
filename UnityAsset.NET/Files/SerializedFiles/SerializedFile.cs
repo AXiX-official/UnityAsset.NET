@@ -121,16 +121,13 @@ public sealed class SerializedFile : IFile
             return index;
         }
         
-        ulong Align8(ulong value) => (value + 7) & ~7UL;
-        ulong Align16(ulong value) => (value + 15) & ~15UL;
-
         var assetFileInfos = new List<AssetFileInfo>(assetsSorted.Count);
         ulong bodySize = 0;
         for (var i = 0; i < assetsSorted.Count; i++)
         {
             var asset = assetsSorted[i];
             if (i > 0)
-                bodySize = Align8(bodySize);
+                bodySize = Align.AlignUp(bodySize, 8);
 
             var size = checked((uint)asset.Size);
             assetFileInfos.Add(new AssetFileInfo(asset.PathId, bodySize, size, IndexOf(asset.Type), asset.Type));
@@ -143,7 +140,7 @@ public sealed class SerializedFile : IFile
 
         var metadataSize = CountWriter.Measure(w => metadata.Serialize(w, Header.Version));
         var headerSize = CountWriter.Measure(w => Header.Serialize(w));
-        var dataOffset = Align16((ulong)(headerSize + metadataSize));
+        var dataOffset = Align.AlignUp((ulong)(headerSize + metadataSize), 16);
 
         var header = new SerializedFileHeader((uint)metadataSize, dataOffset + bodySize, Header.Version, dataOffset,
             Header.Endianness, Header.Reserved, Header.Unknown);

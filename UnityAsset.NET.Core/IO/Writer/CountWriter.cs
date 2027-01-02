@@ -1,4 +1,5 @@
 using System.Text;
+using IOAlign = UnityAsset.NET.IO.Align;
 
 namespace UnityAsset.NET.IO.Writer;
 
@@ -38,12 +39,9 @@ public sealed class CountWriter : IWriter
 
     public void Align(uint alignment)
     {
-        if (alignment == 0)
-            throw new ArgumentOutOfRangeException(nameof(alignment), "Alignment must be greater than 0.");
-
-        var offset = _position % alignment;
-        if (offset != 0)
-            Advance(alignment - offset);
+        var padding = IOAlign.Padding(_position, alignment);
+        if (padding != 0)
+            Advance(padding);
     }
 
     public Endianness Endian { get; set; }

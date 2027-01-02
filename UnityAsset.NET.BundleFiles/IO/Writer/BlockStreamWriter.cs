@@ -26,7 +26,9 @@ namespace UnityAsset.NET.IO.Writer
         }
 
         protected static int AlignChunkSize(int chunkSize) =>
-            chunkSize > int.MaxValue - 15 ? int.MaxValue - 15 : (chunkSize + 15) & ~15;
+            chunkSize > int.MaxValue - 15
+                ? int.MaxValue - 15
+                : Align.AlignUp(chunkSize, 16);
 
         public static BlockStreamWriter GetBlockWriter(CompressionType compressionType, int? chunkSize = null, bool alignBlock = false)
         {
@@ -64,15 +66,9 @@ namespace UnityAsset.NET.IO.Writer
 
         void IWriter.Align(uint alignment)
         {
-            if (alignment == 0)
-                throw new ArgumentOutOfRangeException(nameof(alignment));
-
-            var offset = (Position - _alignBeginOffset) % alignment;
-            if (offset != 0)
-            {
-                var step = alignment - offset;
-                ((IWriter)this).WriteBytes(0, (ulong)step);
-            }
+            var padding = Align.Padding(Position - _alignBeginOffset, alignment);
+            if (padding != 0)
+                ((IWriter)this).WriteBytes(0, (ulong)padding);
         }
 
         # region IWriter
@@ -287,7 +283,7 @@ namespace UnityAsset.NET.IO.Writer
             if (AlignBlock)
             {
                 BlockInfos[^1].Offset = blockStart;
-                var pad = (16 - (int)(Stream.Position % 16)) % 16;
+                var pad = Align.Padding(Stream.Position, 16);
                 for (var i = 0; i < pad; i++) Stream.WriteByte(0);
             }
 
@@ -413,7 +409,7 @@ namespace UnityAsset.NET.IO.Writer
 
             if (AlignBlock)
             {
-                var pad = (16 - (int)(Stream.Position % 16)) % 16;
+                var pad = Align.Padding(Stream.Position, 16);
                 for (var i = 0; i < pad; i++) Stream.WriteByte(0);
             }
 
